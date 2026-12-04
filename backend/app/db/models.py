@@ -94,12 +94,13 @@ class Node(Base):
 
 
 class NodeEmbedding(Base):
-    """Embedding vector per node and embedding model."""
+    """Embedding vector per node, embedding model, and optional chunk index."""
 
     __tablename__ = "node_embeddings"
     __table_args__ = (
+        CheckConstraint("chunk_index >= 0", name="ck_node_embeddings_chunk_non_negative"),
         CheckConstraint("dimensions > 0", name="ck_node_embeddings_dimensions_positive"),
-        UniqueConstraint("node_id", "model", name="uq_node_embeddings_node_model"),
+        UniqueConstraint("node_id", "model", "chunk_index", name="uq_node_embeddings_node_model_chunk"),
         Index("idx_node_embeddings_model", "model"),
     )
 
@@ -110,6 +111,11 @@ class NodeEmbedding(Base):
         nullable=False,
     )
     model: Mapped[str] = mapped_column(String(100), nullable=False)
+    chunk_index: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        server_default=text("0"),
+    )
     dimensions: Mapped[int] = mapped_column(Integer, nullable=False)
     vector: Mapped[list[float]] = mapped_column(ARRAY(Float(precision=24)), nullable=False)
     created_at: Mapped[datetime] = mapped_column(

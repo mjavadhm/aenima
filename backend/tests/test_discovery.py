@@ -1,0 +1,205 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from uuid import UUID, uuid4
+
+from fastapi.testclient import TestClient
+import numpy as np
+import pytest
+from pydantic import ValidationError
+
+from app.core.config import Settings
+from app.db.base import get_db
+from app.db.models import Edge, Node
+from app.main import app
+from app.routers.graph import _build_node_label
+from app.schemas import NoteCreate
+from app.services.discovery import (
+    canonical_pair,
+    compute_node_similarities,
+    discover_suggested_edges,
+)
+from app.services.embeddings import normalize_vector, split_into_paragraph_chunks
+
+
+def _word_token_counter(text: str) -> int:
+    """Deterministic fake token counter: 1 token per whitespace-separated word + 1 per newline."""
+    if not text:
+        return 0
+    return len(text.split()) + text.count("\n")
+
+
+def test_split_into_paragraph_chunks_keeps_short_text_intact() -> None:
+    text = "پاراگراف اول کوتاه است.\nپاراگراف دوم هم کوتاه است."
+    chunks = split_into_paragraph_chunks(text, _word_token_counter, max_tokens=200)
+    assert chunks == [text]
+
+
+def test_split_into_paragraph_chunks_breaks_at_last_newline_before_limit() -> None:
+    p1 = " ".join(["کلمه"] * 6)
+    p2 = " ".join(["جمله"] * 6)
+    p3 = " ".join(["احساس"] * 6)
+    text = f"{p1}\n{p2}\n{p3}"
+
+    # Limit of 15 fits p1 + "\n" + p2 (6 + 6 + 1 = 13 <= 15), not all three (20 > 15).
+    chunks = split_into_paragraph_chunks(text, _word_token_counter, max_tokens=15)
+    assert chunks == [f"{p1}\n{p2}", p3]
+    for chunk in chunks:
+        assert _word_token_counter(chunk) <= 15
+
+
+def test_split_into_paragraph_chunks_handles_oversized_single_paragraph() -> None:
+    oversized = " ".join(f"واژه{i}" for i in range(25))
+    chunks = split_into_paragraph_chunks(oversized, _word_token_counter, max_tokens=10)
+    assert len(chunks) == 3
+    assert " ".join(chunks) == oversized
+    assert all(_word_token_counter(chunk) <= 10 for chunk in chunks)
+
+
+def test_compute_node_similarities_takes_max_across_multiple_chunks() -> None:
+    target_id = uuid4()
+    match_id = uuid4()
+    other_id = uuid4()
+    assert target_id != match_id != other_id
+
+    # Target node has 2 chunks: chunk 0 = [1,0,0], chunk 1 = [0,1,0]
+    target_vecs = [np.array([1.0, 0.0, 0.0], dtype=np.float32), np.array([0.0, 1.0, 0.0], dtype=np.float32)]
+    candidates = {
+        # Matches chunk 1 strongly (0.95) even though orthogonal to chunk 0
+        match_id: [np.array([0.0, 0.95, float(np.sqrt(1 - 0.95**2))], dtype=np.float32)],
+        other_id: [np.array([0.0, 0.0, 1.0], dtype=np.float32)],
+    }
+
+    ranked = compute_node_similarities(target_vecs, candidates)
+    assert ranked[0][0] == match_id
+    assert ranked[0][1] == pytest.approx(0.95, abs=1e-4)
+    assert ranked[1][0] == other_id
+    assert ranked[1][1] == pytest.approx(0.0, abs=1e-4)
+
+
+def test_discover_suggested_edges_respects_floor_top_k_and_existing_pairs() -> None:
+    n_target = UUID("00000000-0000-0000-0000-000000000001")
+    n_already_rejected = UUID("00000000-0000-0000-0000-000000000002")
+    n_best_new = UUID("00000000-0000-0000-0000-000000000003")
+    n_second_new = UUID("00000000-0000-0000-0000-000000000004")
+    n_below_floor = UUID("00000000-0000-0000-0000-000000000005")
+
+    embedding_rows = [
+        (n_target, [1.0, 0.0]),
+        (n_target, [0.0, 1.0]),  # second chunk of target node
+        (n_already_rejected, [0.99, 0.14]),
+        (n_best_new, [0.9, 0.43589]),
+        (n_second_new, [0.6, 0.8]),
+        (n_below_floor, [0.2, 0.9798]),
+    ]
+    # Note: since target also has [0, 1], make n_below_floor orthogonal to both in 3D:
+    embedding_rows = [
+        (n_target, [1.0, 0.0, 0.0]),
+        (n_target, [0.0, 1.0, 0.0]),
+        (n_already_rejected, [0.99, 0.0, 0.141]),
+        (n_best_new, [0.0, 0.92, 0.3919]),  # matches chunk 1 of n_target strongly!
+        (n_second_new, [0.7, 0.0, 0.7141]),
+        (n_below_floor, [0.1, 0.1, 0.9899]),
+    ]
+    existing_ai_edges = [(n_target, n_already_rejected)]
+
+    mock_db = MagicMock()
+    mock_db.execute.return_value.all.side_effect = [embedding_rows, existing_ai_edges]
+
+    created = discover_suggested_edges(
+        db=mock_db,
+        node_id=n_target,
+        model="gemini-embedding-001",
+        base_floor=0.45,
+        top_k=5,
+    )
+
+    # n_already_rejected is skipped; n_below_floor is < 0.45; only 2 new edges created (one per neighbor node!)
+    assert created == 2
+    added_edges = [call.args[0] for call in mock_db.add.call_args_list]
+    assert len(added_edges) == 2
+    pairs = {(e.source_id, e.target_id) for e in added_edges}
+    assert pairs == {
+        canonical_pair(n_target, n_best_new),
+        canonical_pair(n_target, n_second_new),
+    }
+    assert all(e.origin == "ai_suggested" and e.status == "suggested" for e in added_edges)
+    mock_db.commit.assert_called_once()
+
+
+def test_note_create_validation_and_label_builder() -> None:
+    with pytest.raises(ValidationError):
+        NoteCreate(content="   \n\t ")
+
+    valid = NoteCreate(title="   ", content="امروز توی دفتر حس غریبی داشتم\nبعد رفتم قدم زدم.")
+    assert valid.title is None
+
+    node_without_title = SimpleNamespace(
+        title=None,
+        content="یک متن ساده برای تست برچسب کوتاه روی گراف ذهن",
+    )
+    label = _build_node_label(node_without_title)  # type: ignore[arg-type]
+    assert label.endswith("…")
+    assert len(label) <= 42
+
+
+def test_normalize_vector_unit_length() -> None:
+    normed = normalize_vector([3.0, 4.0])
+    assert normed[0] == pytest.approx(0.6, abs=1e-5)
+    assert normed[1] == pytest.approx(0.8, abs=1e-5)
+
+
+def test_notes_and_graph_endpoints_smoke(monkeypatch: pytest.MonkeyPatch) -> None:
+    node_id = uuid4()
+    now = datetime.now(timezone.utc)
+    fake_node = Node(
+        id=node_id,
+        type="note",
+        title="شب بارانی",
+        content="متن نمونه",
+        occurred_at=now,
+        occurred_precision="exact",
+        impact=3,
+        is_exception=True,
+        created_at=now,
+        updated_at=now,
+    )
+    fake_edge = Edge(
+        id=uuid4(),
+        source_id=node_id,
+        target_id=uuid4(),
+        origin="ai_suggested",
+        status="suggested",
+        similarity=0.72,
+        created_at=now,
+        updated_at=now,
+    )
+
+    mock_db = MagicMock()
+    mock_db.scalars.return_value.all.side_effect = [
+        [fake_node],  # GET /api/graph nodes
+        [fake_edge],  # GET /api/graph edges
+    ]
+    mock_db.execute.return_value.all.return_value = [(node_id, 2)]
+
+    def override_get_db():
+        yield mock_db
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        client = TestClient(app)
+        resp = client.get("/api/graph?min_similarity=0.60")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["meta"] == {
+            "total_nodes": 1,
+            "embedded_nodes": 1,
+            "missing_embeddings": 0,
+        }
+        assert body["nodes"][0]["embedding_chunk_count"] == 2
+        assert body["nodes"][0]["is_exception"] is True
+        assert len(body["edges"]) == 1
+        assert body["edges"][0]["similarity"] == pytest.approx(0.72, abs=1e-4)
+    finally:
+        app.dependency_overrides.clear()
+        _ = Settings()  # keep import checked

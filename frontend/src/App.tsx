@@ -1,157 +1,266 @@
-import { useCallback, useEffect, useState } from "react";
-import { ConstellationPreview } from "./components/ConstellationPreview";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { InspectorPanel } from "./components/InspectorPanel";
+import { MindGraph } from "./components/MindGraph";
+import { NoteComposer } from "./components/NoteComposer";
+import { NoteListPanel } from "./components/NoteListPanel";
+import { fetchGraph, fetchHealth, fetchNotes, syncMissingEmbeddings } from "./lib/api";
+import { toPersianDigits } from "./lib/jalali";
+import type { GraphResponse, HealthResponse, NoteItem } from "./types";
 
-interface HealthResponse {
-  status: string;
-  database: string;
-  counts: {
-    nodes: number;
-    edges: number;
-    dimensions: number;
-    concepts: number;
-  };
-}
+type DeskTab = "write" | "archive";
+type MobileView = "graph" | "desk";
 
 export function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [graph, setGraph] = useState<GraphResponse>({
+    nodes: [],
+    edges: [],
+    meta: { total_nodes: 0, embedded_nodes: 0, missing_embeddings: 0 },
+  });
+  const [minSimilarity, setMinSimilarity] = useState(0.75);
+  const [deskTab, setDeskTab] = useState<DeskTab>("write");
+  const [mobileView, setMobileView] = useState<MobileView>("graph");
+  const [exceptionOnly, setExceptionOnly] = useState(false);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const checkMemoryConnection = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadWorkspace = useCallback(async () => {
     try {
-      const res = await fetch("/api/health");
-      if (!res.ok) {
-        throw new Error(`پاسخ سرور با کد ${res.status} برگشت.`);
-      }
-      const data = (await res.json()) as HealthResponse;
-      setHealth(data);
+      const [healthData, notesData, graphData] = await Promise.all([
+        fetchHealth(),
+        fetchNotes(false),
+        fetchGraph(0.45),
+      ]);
+      setHealth(healthData);
+      setNotes(notesData);
+      setGraph(graphData);
+      setError(null);
     } catch (err: unknown) {
-      setHealth(null);
-      setError(
-        err instanceof Error
-          ? err.message
-          : "ارتباط با سرویس حافظه برقرار نشد."
-      );
+      setError(err instanceof Error ? err.message : "ارتباط با حافظهٔ آرشیو برقرار نشد.");
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void checkMemoryConnection();
-  }, [checkMemoryConnection]);
+    void loadWorkspace();
+  }, [loadWorkspace]);
 
-  const isReady = health?.status === "ok" && health.database === "connected";
+  const missingEmbeddings = graph.meta.missing_embeddings;
 
-  const renderMemorySummary = () => {
-    if (loading) {
-      return (
-        <div className="memory-note">
-          <p className="memory-note-text">در حال بیدار کردن حافظهٔ نوشته‌ها...</p>
-        </div>
-      );
+  // Poll gently while background embedding generation is catching up on newly created notes.
+  useEffect(() => {
+    if (missingEmbeddings === 0) return;
+    const timer = window.setInterval(() => {
+      void loadWorkspace();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [missingEmbeddings, loadWorkspace]);
+
+  const nodeMap = useMemo(
+    () => new Map(graph.nodes.map((node) => [node.id, node])),
+    [graph.nodes]
+  );
+
+  const visibleEdges = useMemo(
+    () =>
+      graph.edges.filter(
+        (edge) => edge.status === "accepted" || (edge.similarity ?? 0) >= minSimilarity
+      ),
+    [graph.edges, minSimilarity]
+  );
+
+  const selectedNode = selectedNodeId ? nodeMap.get(selectedNodeId) ?? null : null;
+  const selectedEdge = selectedEdgeId
+    ? visibleEdges.find((edge) => edge.id === selectedEdgeId) ??
+      graph.edges.find((edge) => edge.id === selectedEdgeId) ??
+      null
+    : null;
+
+  const handleSelectNode = useCallback((id: string | null) => {
+    setSelectedEdgeId(null);
+    setSelectedNodeId(id);
+    if (id) setMobileView("desk");
+  }, []);
+
+  const handleSelectEdge = useCallback((id: string | null) => {
+    setSelectedNodeId(null);
+    setSelectedEdgeId(id);
+    if (id) setMobileView("desk");
+  }, []);
+
+  const handleNoteCreated = useCallback(
+    (created: NoteItem) => {
+      setNotes((prev) => [created, ...prev]);
+      setSelectedEdgeId(null);
+      setSelectedNodeId(created.id);
+      void loadWorkspace();
+    },
+    [loadWorkspace]
+  );
+
+  const handleSyncEmbeddings = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      await syncMissingEmbeddings();
+      await loadWorkspace();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "همگام‌سازی بردارها ناموفق بود.");
+    } finally {
+      setSyncing(false);
     }
-
-    if (error || !isReady) {
-      return (
-        <div className="error-panel" role="alert">
-          <p className="error-title">ارتباط با حافظهٔ آرشیو برقرار نشد</p>
-          <p className="error-copy">
-            {error ?? "سرویس بک‌اند یا دیتابیس در دسترس نیست. پس از بررسی وضعیت سرور دوباره امتحان کنید."}
-          </p>
-          <button
-            type="button"
-            className="retry-btn"
-            onClick={() => void checkMemoryConnection()}
-          >
-            بررسی دوباره
-          </button>
-        </div>
-      );
-    }
-
-    const { nodes, edges, dimensions, concepts } = health.counts;
-
-    if (nodes === 0) {
-      return (
-        <div className="memory-note">
-          <p className="memory-note-text">
-            آرشیو آمادهٔ شنیدن است؛ هنوز هیچ دل‌نوشته‌ای ثبت نشده.
-          </p>
-          <p className="memory-note-detail">
-            {dimensions} بُعد اولیهٔ ارتباط آماده است تا با ورود اولین نوشته‌ها، خط‌های خام شکل بگیرند.
-          </p>
-        </div>
-      );
-    }
-
-    return (
-      <div className="memory-note">
-        <p className="memory-note-text">
-          {nodes} نوشته در حافظه است و {edges} پیوند میان آن‌ها جریان دارد.
-        </p>
-        <p className="memory-note-detail">
-          {concepts} مفهوم نام‌گذاری‌شده در {dimensions} بُعد ارتباطی فعال است.
-        </p>
-      </div>
-    );
   };
 
+  const isConnected = health?.status === "ok" && health.database === "connected";
+  const isInspecting = Boolean(selectedNode || selectedEdge);
+
   return (
-    <div className="page-shell">
+    <div className="workspace-shell">
       <header className="topbar">
         <div className="wordmark">
           <h1 className="wordmark-title">Ænima</h1>
           <span className="wordmark-epigraph">Where is my mind?</span>
         </div>
 
-        <div className="presence" aria-live="polite">
-          <span
-            className={`presence-dot ${loading ? "" : isReady ? "is-ready" : "is-down"}`}
-          />
-          <span>
-            {loading ? "در حال بررسی" : isReady ? "حافظه بیدار است" : "حافظه در دسترس نیست"}
-          </span>
+        <div className="topbar-actions">
+          {missingEmbeddings > 0 && (
+            <button
+              type="button"
+              className="sync-btn"
+              disabled={syncing}
+              onClick={() => void handleSyncEmbeddings()}
+            >
+              {syncing
+                ? "در حال ساخت بردار..."
+                : `تکمیل ${toPersianDigits(missingEmbeddings)} بردار معلق`}
+            </button>
+          )}
+
+          <div className="presence" aria-live="polite">
+            <span
+              className={`presence-dot ${loading ? "" : isConnected ? "is-ready" : "is-down"}`}
+            />
+            <span>
+              {loading
+                ? "در حال بررسی"
+                : isConnected
+                  ? missingEmbeddings > 0
+                    ? "در حال پردازش بردار"
+                    : "حافظه بیدار است"
+                  : "حافظه در دسترس نیست"}
+            </span>
+          </div>
         </div>
       </header>
 
-      <main className="sanctuary-grid">
-        <section className="prose-column">
-          <h2 className="lead-heading">
-            جایی که دل‌نوشته‌ها فقط انبار نمی‌شوند، بلکه شکل می‌گیرند تا ببینیشان.
-          </h2>
-          <p className="lead-copy">
-            در Ænima نوشته‌هایت بدون تکه‌تکه‌شدن و بدون برچسب‌های آماده می‌مانند. سیستم تنها
-            نزدیکی‌های پنهان را با خط‌های خام نشان می‌دهد؛ نام‌گذاری، جنس پیوند و کشف معنا با
-            خود توست.
-          </p>
+      {error && (
+        <div className="global-error" role="alert">
+          <span>{error}</span>
+          <button type="button" className="ghost-btn" onClick={() => void loadWorkspace()}>
+            تلاش دوباره
+          </button>
+        </div>
+      )}
 
-          <ul className="principles-list">
-            <li className="principles-item">
-              <span className="principles-mark" aria-hidden="true" />
-              <span>هر نوشته یکپارچه می‌ماند تا لحن و جریان کلی‌اش گم نشود.</span>
-            </li>
-            <li className="principles-item">
-              <span className="principles-mark" aria-hidden="true" />
-              <span>سیستم فقط خط می‌کشد؛ جنس و نام هر پیوند را خودت می‌سازی.</span>
-            </li>
-            <li className="principles-item">
-              <span className="principles-mark" aria-hidden="true" />
-              <span>زمان وقوع از زمان ثبت جداست تا خاطرات قدیمی تصویر امروز را کج نکنند.</span>
-            </li>
-          </ul>
+      <nav className="mobile-switcher" aria-label="تغییر نمای موبایل">
+        <button
+          type="button"
+          className={`mobile-tab ${mobileView === "graph" ? "is-active" : ""}`}
+          onClick={() => setMobileView("graph")}
+        >
+          بوم گراف
+        </button>
+        <button
+          type="button"
+          className={`mobile-tab ${mobileView === "desk" ? "is-active" : ""}`}
+          onClick={() => setMobileView("desk")}
+        >
+          نگارش و آرشیو
+        </button>
+      </nav>
 
-          {renderMemorySummary()}
-        </section>
+      <main className="studio-layout">
+        <aside
+          className={`desk-pane ${mobileView === "desk" ? "is-mobile-visible" : ""}`}
+          aria-label="دفتر نوشته‌ها و بازبینی"
+        >
+          {isInspecting ? (
+            <InspectorPanel
+              selectedNode={selectedNode}
+              selectedEdge={selectedEdge}
+              nodeMap={nodeMap}
+              edges={visibleEdges}
+              onSelectNode={(id) => handleSelectNode(id)}
+              onSelectEdge={(id) => handleSelectEdge(id)}
+              onClose={() => {
+                setSelectedNodeId(null);
+                setSelectedEdgeId(null);
+              }}
+            />
+          ) : (
+            <>
+              <div className="desk-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={deskTab === "write"}
+                  className={`desk-tab ${deskTab === "write" ? "is-active" : ""}`}
+                  onClick={() => setDeskTab("write")}
+                >
+                  نگارش
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={deskTab === "archive"}
+                  className={`desk-tab ${deskTab === "archive" ? "is-active" : ""}`}
+                  onClick={() => setDeskTab("archive")}
+                >
+                  آرشیو ({toPersianDigits(notes.length)})
+                </button>
+              </div>
 
-        <ConstellationPreview />
+              <div className="desk-body">
+                {deskTab === "write" ? (
+                  <NoteComposer onCreated={handleNoteCreated} />
+                ) : (
+                  <NoteListPanel
+                    notes={notes}
+                    selectedNodeId={selectedNodeId}
+                    exceptionOnly={exceptionOnly}
+                    onToggleExceptionOnly={setExceptionOnly}
+                    onSelectNode={(id) => handleSelectNode(id)}
+                  />
+                )}
+              </div>
+            </>
+          )}
+        </aside>
+
+        <div className={`canvas-pane ${mobileView === "graph" ? "is-mobile-visible" : ""}`}>
+          <MindGraph
+            nodes={graph.nodes}
+            edges={graph.edges}
+            minSimilarity={minSimilarity}
+            onChangeMinSimilarity={setMinSimilarity}
+            selectedNodeId={selectedNodeId}
+            selectedEdgeId={selectedEdgeId}
+            onSelectNode={handleSelectNode}
+            onSelectEdge={handleSelectEdge}
+            onStartWriting={() => {
+              setSelectedNodeId(null);
+              setSelectedEdgeId(null);
+              setDeskTab("write");
+              setMobileView("desk");
+            }}
+          />
+        </div>
       </main>
-
-      <footer className="page-footer">
-        فاز ۱ بر پایهٔ هستهٔ متنی آماده است؛ در گام بعدی ثبت دل‌نوشته‌ها و گراف زنده به این فضا اضافه می‌شود.
-      </footer>
     </div>
   );
 }

@@ -13,6 +13,11 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://aenima:aenima@127.0.0.1:5432/aenima"
     gemini_api_key: str = ""
     gemini_embedding_model: str = "gemini-embedding-001"
+    gemini_embedding_task_type: str = "SEMANTIC_SIMILARITY"
+    gemini_embedding_max_tokens: int = 1950
+    gemini_timeout_seconds: float = 20.0
+    similarity_base_floor: float = 0.45
+    similarity_top_k: int = 15
     cors_origins: str = "http://localhost:5173,https://aenima.room237.site"
 
     model_config = SettingsConfigDict(

@@ -51,14 +51,15 @@ nodes ──< node_embeddings
 - **`created_at` / `updated_at` (`TIMESTAMPTZ`):** زمان ثبت و آخرین ویرایش
 
 ### ۲. `node_embeddings` (بردارهای معنایی)
-نگهداری بردارها در جدول مجزا به همراه نام مدل:
+نگهداری بردارها در جدول مجزا به همراه نام مدل و شمارهٔ چانک:
 - **`id` (`BIGSERIAL`, PK)**
 - **`node_id` (`UUID`, FK → `nodes.id`, ON DELETE CASCADE)**
-- **`model` (`VARCHAR(100)`, NOT NULL):** نام دقیق مدل Embedding (مثلاً `gemini-embedding-001` یا `gemini-embedding-2`)
+- **`model` (`VARCHAR(100)`, NOT NULL):** نام دقیق مدل Embedding (مثلاً `gemini-embedding-001`)
+- **`chunk_index` (`INTEGER`, NOT NULL, default `0`):** اندیس بخشِ متن برای نوشته‌هایی که از سقف پنجرهٔ مدل طولانی‌تر باشند
 - **`dimensions` (`INTEGER`, NOT NULL):** طول بردار
 - **`vector` (`REAL[]`, NOT NULL):** آرایهٔ بردار در Postgres استاندارد (بدون وابستگی به اکستنشن اضافه)
 - **`created_at` (`TIMESTAMPTZ`)**
-- قید یکتایی روی `(node_id, model)` تا در صورت تغییر یا ارتقای مدل، بازتولید بردارها بدون تداخل با بردارهای قبلی انجام شود.
+- قید یکتایی روی `(node_id, model, chunk_index)` تا هم تغییر مدل بدون تداخل انجام شود و هم یک نوشتهٔ طولانی بتواند چند بردار داشته باشد (بدون تبدیل شدن به چند گره یا چند یال تکراری در گراف).
 
 ### ۳. `dimensions` (جنس / بُعد ارتباط)
 ابعاد کاملاً داینامیک و قابل تعریف/ویرایش توسط کاربر:
@@ -130,10 +131,11 @@ CREATE TABLE node_embeddings (
     id BIGSERIAL PRIMARY KEY,
     node_id UUID NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
     model VARCHAR(100) NOT NULL,
+    chunk_index INTEGER NOT NULL DEFAULT 0 CHECK (chunk_index >= 0),
     dimensions INTEGER NOT NULL CHECK (dimensions > 0),
     vector REAL[] NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (node_id, model)
+    CONSTRAINT uq_node_embeddings_node_model_chunk UNIQUE (node_id, model, chunk_index)
 );
 
 CREATE INDEX idx_node_embeddings_model ON node_embeddings (model);
@@ -200,8 +202,10 @@ INSERT INTO dimensions (name, color, sort_order) VALUES
 ### الف) فلوی ثبت دل‌نوشته و کشف خط‌های پیشنهادی (`Create Note`)
 1. **ذخیرهٔ فوری و امن متن:** کاربر متن کامل (`content`)، زمان وقوع (`occurred_at` و `occurred_precision`) و فیلدهای اختیاری (`title`، `impact`، `is_exception`) را به `POST /api/notes` می‌فرستد. بک‌اند بلافاصله رکورد را در `nodes` ذخیره می‌کند و پاسخ می‌دهد؛ بنابراین کندی یا قطعی موقت API گوگل هرگز باعث از دست رفتن نوشته نمی‌شود.
 2. **ساخت بردار در پس‌زمینه (Background Task):** کل متن یکپارچه برای مدل Embedding گوگل ارسال و بردار در `node_embeddings` ذخیره می‌شود.
+   - **مدیریت متن‌های طولانی‌تر از پنجرهٔ مدل (`2048` توکن):** متن اصلی همیشه یکپارچه در `nodes` می‌ماند؛ اما اگر هنگام ساخت بردار حجم متن از پنجرهٔ مدل بیشتر شود، تا **آخرین سرخط/پاراگراف (`\n`) پیش از پر شدن پنجره** شکسته می‌شود و هر بخش با `chunk_index` مستقل در `node_embeddings` ذخیره می‌گردد.
    - اگر درخواست به گوگل خطا خورد (مثلاً Rate Limit یا Timeout)، نود بدون ردیفِ بردار در `node_embeddings` باقی می‌ماند و کاربر می‌تواند بعداً با مکانیزم Retry (یا کار زمان‌بندی‌شده) بردارهای جاافتاده را کامل کند.
-3. **کشف یال‌های خام (`suggested`):** بلافاصله پس از ذخیرهٔ بردار، شباهت کسینوسی آن با سایر نودهای دارای بردار از همان مدل در بک‌اند (`numpy`) محاسبه می‌شود.
+   - > **نکته برای بهبود آینده (TODO):** تقسیمِ متونِ طولانی روی آخرین سرخط پیش از سقف پنجره یک راه‌حل سادهٔ اولیه است تا از شکستن ناگهانی وسط پاراگراف جلوگیری شود. در گام‌های بعدی باید روش دقیق‌تری (مثل هم‌پوشانی معنایی بین چانک‌ها یا تجمیع بهتر بردارهای چندبخشی) جایگزین یا بهینه‌سازی شود.
+3. **کشف یال‌های خام (`suggested`):** بلافاصله پس از ذخیرهٔ بردار(ها)، شباهت کسینوسی با سایر نودهای دارای بردار از همان مدل در بک‌اند (`numpy`) محاسبه می‌شود. وقتی یک نود بیش از یک بردار (چانک) داشته باشد، **بیشترین (`max`) شباهت** میان جفت بردارهای دو نود ملاک قرار می‌گیرد تا برای هر جفت نود همچنان حداکثر یک یال پیشنهادی ساخته شود.
 4. **ذخیره با آستانهٔ پایه:** برای جفت‌هایی که شباهت آن‌ها از کفِ پایه (مثلاً `0.45` و حداکثر تا `K` همسایهٔ برتر، مثلاً ۱۵ نود) بیشتر است و قبلاً رکورد `origin = 'ai_suggested'` نداشته‌اند، یال‌هایی با `status = 'suggested'` و نمرهٔ `similarity` ساخته می‌شود.
    - ذخیره از کفِ پایه باعث می‌شود تغییر **اسلایدر حساسیت** در رابط کاربری (مثلاً بین `0.50` تا `0.90`) آنی باشد و نیاز به تماس مجدد با API گوگل نداشته باشد.
 
