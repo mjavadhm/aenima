@@ -9,7 +9,6 @@ from app.db.base import get_db
 from app.db.models import Edge, Node
 from app.routers.notes import get_embedding_chunk_counts
 from app.schemas import (
-    EdgeSummaryOut,
     GraphMetaOut,
     GraphNodeOut,
     GraphResponse,
@@ -17,6 +16,7 @@ from app.schemas import (
     SyncEmbeddingsOut,
 )
 from app.services.discovery import discover_suggested_edges
+from app.services.edge_presenter import serialize_edges
 from app.services.embeddings import embed_and_store_node
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ def _build_node_label(node: Node) -> str:
 
 @router.get("/api/graph", response_model=GraphResponse)
 def get_graph(
-    min_similarity: float = Query(default=0.65, ge=0.0, le=1.0),
+    min_similarity: float = Query(default=0.80, ge=0.0, le=1.0),
     status: GraphStatusFilter = Query(default="all"),
     db: Session = Depends(get_db),
 ) -> GraphResponse:
@@ -98,7 +98,7 @@ def get_graph(
     total_nodes = len(graph_nodes)
     return GraphResponse(
         nodes=graph_nodes,
-        edges=[EdgeSummaryOut.model_validate(edge) for edge in edges],
+        edges=serialize_edges(db, list(edges)),
         meta=GraphMetaOut(
             total_nodes=total_nodes,
             embedded_nodes=embedded_nodes,

@@ -1,25 +1,111 @@
+import { type FormEvent, useEffect, useState } from "react";
+import {
+  createManualEdge,
+  deleteEdge,
+  deleteNote,
+  updateEdge,
+  updateNote,
+} from "../lib/api";
 import { formatJalali, toPersianDigits } from "../lib/jalali";
-import type { GraphEdge, GraphNode } from "../types";
+import type { ConceptItem, DimensionItem, GraphEdge, GraphNode } from "../types";
+import { EdgeAnnotationFields } from "./EdgeAnnotationFields";
+import {
+  JalaliDateFields,
+  type JalaliSelection,
+  buildJalaliSelection,
+  selectionToOccurredPayload,
+} from "./JalaliDateFields";
 
 interface InspectorPanelProps {
   selectedNode: GraphNode | null;
   selectedEdge: GraphEdge | null;
+  allNodes: GraphNode[];
   nodeMap: Map<string, GraphNode>;
   edges: GraphEdge[];
+  dimensions: DimensionItem[];
+  concepts: ConceptItem[];
   onSelectNode: (id: string) => void;
   onSelectEdge: (id: string) => void;
+  onDimensionCreated: (dimension: DimensionItem) => void;
+  onRefresh: () => Promise<void>;
   onClose: () => void;
 }
 
 export function InspectorPanel({
   selectedNode,
   selectedEdge,
+  allNodes,
   nodeMap,
   edges,
+  dimensions,
+  concepts,
   onSelectNode,
   onSelectEdge,
+  onDimensionCreated,
+  onRefresh,
   onClose,
 }: InspectorPanelProps) {
+  // Edge review state
+  const [edgeDimId, setEdgeDimId] = useState<number | null>(null);
+  const [edgeConceptName, setEdgeConceptName] = useState("");
+  const [edgeIntensity, setEdgeIntensity] = useState<number | null>(null);
+  const [edgeNote, setEdgeNote] = useState("");
+  const [savingEdge, setSavingEdge] = useState(false);
+  const [edgeError, setEdgeError] = useState<string | null>(null);
+
+  // Node edit & delete state
+  const [isEditingNode, setIsEditingNode] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editContent, setEditContent] = useState("");
+  const [editDateChanged, setEditDateChanged] = useState(false);
+  const [editJalali, setEditJalali] = useState<JalaliSelection>(() => buildJalaliSelection());
+  const [editImpact, setEditImpact] = useState<number | null>(null);
+  const [editException, setEditException] = useState(false);
+  const [savingNode, setSavingNode] = useState(false);
+  const [confirmDeleteNode, setConfirmDeleteNode] = useState(false);
+  const [nodeError, setNodeError] = useState<string | null>(null);
+
+  // Manual edge linking state (inside node inspector)
+  const [isLinkingManual, setIsLinkingManual] = useState(false);
+  const [targetNodeId, setTargetNodeId] = useState("");
+  const [manualDimId, setManualDimId] = useState<number | null>(null);
+  const [manualConceptName, setManualConceptName] = useState("");
+  const [manualIntensity, setManualIntensity] = useState<number | null>(null);
+  const [manualNote, setManualNote] = useState("");
+  const [savingManual, setSavingManual] = useState(false);
+
+  // Reset edge form when selected edge changes
+  useEffect(() => {
+    if (!selectedEdge) return;
+    setEdgeDimId(selectedEdge.dimension_id);
+    setEdgeConceptName(selectedEdge.concept_name ?? "");
+    setEdgeIntensity(selectedEdge.intensity);
+    setEdgeNote(selectedEdge.note ?? "");
+    setEdgeError(null);
+  }, [selectedEdge]);
+
+  // Reset node sub-forms when selected node changes
+  useEffect(() => {
+    if (!selectedNode) return;
+    setIsEditingNode(false);
+    setConfirmDeleteNode(false);
+    setIsLinkingManual(false);
+    setEditTitle(selectedNode.title ?? "");
+    setEditContent(selectedNode.content);
+    setEditDateChanged(false);
+    setEditJalali(
+      buildJalaliSelection(selectedNode.occurred_at, selectedNode.occurred_precision)
+    );
+    setEditImpact(selectedNode.impact);
+    setEditException(selectedNode.is_exception);
+    setTargetNodeId("");
+    setManualDimId(null);
+    setManualConceptName("");
+    setManualIntensity(null);
+    setManualNote("");
+    setNodeError(null);
+  }, [selectedNode]);
+
   if (selectedEdge) {
     const sourceNode = nodeMap.get(selectedEdge.source_id);
     const targetNode = nodeMap.get(selectedEdge.target_id);
@@ -28,24 +114,109 @@ export function InspectorPanel({
         ? toPersianDigits(Math.round(selectedEdge.similarity * 100))
         : null;
 
+    const handleAcceptEdge = async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (savingEdge) return;
+      setSavingEdge(true);
+      setEdgeError(null);
+      try {
+        const cleanConcept = edgeConceptName.trim();
+        await updateEdge(selectedEdge.id, {
+          status: "accepted",
+          dimension_id: edgeDimId,
+          clear_dimension: edgeDimId === null,
+          concept_name: cleanConcept || null,
+          clear_concept: !cleanConcept,
+          intensity: edgeIntensity,
+          note: edgeNote.trim() || null,
+        });
+        await onRefresh();
+      } catch (err: unknown) {
+        setEdgeError(err instanceof Error ? err.message : "ثبت معنا روی خط انجام نشد.");
+      } finally {
+        setSavingEdge(false);
+      }
+    };
+
+    const handleRejectOrDeleteEdge = async () => {
+      if (savingEdge) return;
+      setSavingEdge(true);
+      setEdgeError(null);
+      try {
+        if (selectedEdge.origin === "manual") {
+          await deleteEdge(selectedEdge.id);
+        } else {
+          await updateEdge(selectedEdge.id, { status: "rejected" });
+        }
+        onClose();
+        await onRefresh();
+      } catch (err: unknown) {
+        setEdgeError(err instanceof Error ? err.message : "حذف یا رد خط انجام نشد.");
+      } finally {
+        setSavingEdge(false);
+      }
+    };
+
     return (
       <div className="inspector">
         <div className="inspector-header">
           <div>
-            <h3 className="inspector-title">پیوند خام کشف‌شده</h3>
-            {closeness !== null && (
-              <p className="inspector-subtitle">نزدیکی معنایی {closeness} درصد</p>
-            )}
+            <h3 className="inspector-title">
+              {selectedEdge.status === "accepted" ? "پیوند معنادار" : "پیوند خام کشف‌شده"}
+            </h3>
+            <p className="inspector-subtitle">
+              {selectedEdge.origin === "manual"
+                ? "ایجادشده به‌صورت دستی"
+                : closeness !== null
+                  ? `نزدیکی معنایی ${closeness} درصد`
+                  : "پیشنهاد سیستم"}
+            </p>
           </div>
           <button type="button" className="ghost-btn" onClick={onClose}>
             بستن
           </button>
         </div>
 
-        <p className="inspector-hint">
-          هر دو نوشته را کنار هم بخوان. در برش بعدی می‌توانی به این خط نام و جنس بدهی یا آن را
-          رد کنی.
-        </p>
+        <form className="edge-review-form" onSubmit={handleAcceptEdge}>
+          <EdgeAnnotationFields
+            dimensions={dimensions}
+            concepts={concepts}
+            dimensionId={edgeDimId}
+            conceptName={edgeConceptName}
+            intensity={edgeIntensity}
+            note={edgeNote}
+            onChangeDimensionId={setEdgeDimId}
+            onChangeConceptName={setEdgeConceptName}
+            onChangeIntensity={setEdgeIntensity}
+            onChangeNote={setEdgeNote}
+            onDimensionCreated={onDimensionCreated}
+          />
+
+          {edgeError && (
+            <div className="inline-error" role="alert">
+              {edgeError}
+            </div>
+          )}
+
+          <div className="action-row">
+            <button type="submit" className="primary-btn" disabled={savingEdge}>
+              {savingEdge
+                ? "در حال ذخیره..."
+                : selectedEdge.status === "accepted"
+                  ? "به‌روزرسانی معنا"
+                  : "تأیید و ثبت معنا"}
+            </button>
+
+            <button
+              type="button"
+              className="danger-btn"
+              disabled={savingEdge}
+              onClick={() => void handleRejectOrDeleteEdge()}
+            >
+              {selectedEdge.origin === "manual" ? "حذف خط" : "رد کردن خط"}
+            </button>
+          </div>
+        </form>
 
         <div className="pair-stack">
           {[sourceNode, targetNode].map(
@@ -78,6 +249,69 @@ export function InspectorPanel({
   const connectedEdges = edges.filter(
     (edge) => edge.source_id === selectedNode.id || edge.target_id === selectedNode.id
   );
+  const otherNodes = allNodes.filter((node) => node.id !== selectedNode.id);
+
+  const handleSaveNodeEdit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!editContent.trim() || savingNode) return;
+    setSavingNode(true);
+    setNodeError(null);
+    try {
+      const occurredPayload = editDateChanged ? selectionToOccurredPayload(editJalali) : {};
+      await updateNote(selectedNode.id, {
+        title: editTitle.trim() || null,
+        content: editContent,
+        impact: editImpact,
+        is_exception: editException,
+        ...occurredPayload,
+      });
+      setIsEditingNode(false);
+      await onRefresh();
+    } catch (err: unknown) {
+      setNodeError(err instanceof Error ? err.message : "ذخیرهٔ ویرایش انجام نشد.");
+    } finally {
+      setSavingNode(false);
+    }
+  };
+
+  const handleDeleteNode = async () => {
+    if (savingNode) return;
+    setSavingNode(true);
+    setNodeError(null);
+    try {
+      await deleteNote(selectedNode.id);
+      onClose();
+      await onRefresh();
+    } catch (err: unknown) {
+      setNodeError(err instanceof Error ? err.message : "حذف نوشته انجام نشد.");
+    } finally {
+      setSavingNode(false);
+    }
+  };
+
+  const handleCreateManualLink = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!targetNodeId || savingManual) return;
+    setSavingManual(true);
+    setNodeError(null);
+    try {
+      const createdEdge = await createManualEdge({
+        source_id: selectedNode.id,
+        target_id: targetNodeId,
+        dimension_id: manualDimId,
+        concept_name: manualConceptName.trim() || null,
+        intensity: manualIntensity,
+        note: manualNote.trim() || null,
+      });
+      setIsLinkingManual(false);
+      await onRefresh();
+      onSelectEdge(createdEdge.id);
+    } catch (err: unknown) {
+      setNodeError(err instanceof Error ? err.message : "ثبت اتصال دستی انجام نشد.");
+    } finally {
+      setSavingManual(false);
+    }
+  };
 
   return (
     <div className="inspector">
@@ -88,27 +322,230 @@ export function InspectorPanel({
             {formatJalali(selectedNode.occurred_at, selectedNode.occurred_precision)}
           </p>
         </div>
-        <button type="button" className="ghost-btn" onClick={onClose}>
-          بستن
-        </button>
+        <div className="header-btn-group">
+          {!isEditingNode && (
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={() => {
+                setIsEditingNode(true);
+                setConfirmDeleteNode(false);
+                setIsLinkingManual(false);
+              }}
+            >
+              ویرایش
+            </button>
+          )}
+          {!confirmDeleteNode && (
+            <button
+              type="button"
+              className="ghost-btn danger-text"
+              onClick={() => {
+                setConfirmDeleteNode(true);
+                setIsEditingNode(false);
+              }}
+            >
+              حذف
+            </button>
+          )}
+          <button type="button" className="ghost-btn" onClick={onClose}>
+            بستن
+          </button>
+        </div>
       </div>
 
-      <div className="inspector-badges">
-        {selectedNode.is_exception && <span className="tag-exception">لحظهٔ استثنا</span>}
-        {selectedNode.impact !== null && (
-          <span className="tag-muted">شدت اثر {toPersianDigits(selectedNode.impact)} از ۵</span>
-        )}
-        {selectedNode.embedding_chunk_count > 1 && (
-          <span className="tag-muted">
-            پردازش‌شده در {toPersianDigits(selectedNode.embedding_chunk_count)} بخش
-          </span>
-        )}
-        {!selectedNode.has_embedding && (
-          <span className="tag-pending">در انتظار ساخت بردار معنایی</span>
-        )}
-      </div>
+      {nodeError && (
+        <div className="inline-error" role="alert">
+          {nodeError}
+        </div>
+      )}
 
-      <div className="full-note-body">{selectedNode.content}</div>
+      {confirmDeleteNode && (
+        <div className="confirm-box" role="alert">
+          <p className="confirm-text">این دل‌نوشته و پیوندهای متصل به آن برای همیشه حذف شوند؟</p>
+          <div className="action-row">
+            <button
+              type="button"
+              className="danger-btn"
+              disabled={savingNode}
+              onClick={() => void handleDeleteNode()}
+            >
+              {savingNode ? "در حال حذف..." : "تأیید حذف"}
+            </button>
+            <button
+              type="button"
+              className="ghost-btn"
+              disabled={savingNode}
+              onClick={() => setConfirmDeleteNode(false)}
+            >
+              انصراف
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isEditingNode ? (
+        <form className="composer-form" onSubmit={handleSaveNodeEdit}>
+          <label className="field-block">
+            <span className="field-label">عنوان (اختیاری)</span>
+            <input
+              type="text"
+              className="text-input"
+              value={editTitle}
+              maxLength={250}
+              onChange={(e) => setEditTitle(e.target.value)}
+            />
+          </label>
+
+          <label className="field-block">
+            <span className="field-label">متن کامل</span>
+            <textarea
+              className="textarea-input"
+              rows={7}
+              value={editContent}
+              onChange={(e) => setEditContent(e.target.value)}
+            />
+          </label>
+
+          <label className="exception-toggle">
+            <input
+              type="checkbox"
+              checked={editDateChanged}
+              onChange={(e) => setEditDateChanged(e.target.checked)}
+            />
+            <span>تغییر تاریخ وقوع (شمسی)</span>
+          </label>
+
+          {editDateChanged && (
+            <JalaliDateFields value={editJalali} onChange={setEditJalali} />
+          )}
+
+          <div className="impact-group">
+            <span className="field-label">میزان اثر</span>
+            <div className="impact-buttons">
+              {[1, 2, 3, 4, 5].map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`impact-btn ${editImpact === value ? "is-active" : ""}`}
+                  onClick={() => setEditImpact(editImpact === value ? null : value)}
+                >
+                  {toPersianDigits(value)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="exception-toggle">
+            <input
+              type="checkbox"
+              checked={editException}
+              onChange={(e) => setEditException(e.target.checked)}
+            />
+            <span>لحظهٔ استثنا</span>
+          </label>
+
+          <div className="action-row">
+            <button
+              type="submit"
+              className="primary-btn"
+              disabled={savingNode || !editContent.trim()}
+            >
+              {savingNode ? "در حال ذخیره..." : "ذخیرهٔ تغییرات"}
+            </button>
+            <button
+              type="button"
+              className="ghost-btn"
+              disabled={savingNode}
+              onClick={() => setIsEditingNode(false)}
+            >
+              انصراف
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <div className="inspector-badges">
+            {selectedNode.is_exception && <span className="tag-exception">لحظهٔ استثنا</span>}
+            {selectedNode.impact !== null && (
+              <span className="tag-muted">
+                شدت اثر {toPersianDigits(selectedNode.impact)} از ۵
+              </span>
+            )}
+            {selectedNode.embedding_chunk_count > 1 && (
+              <span className="tag-muted">
+                پردازش‌شده در {toPersianDigits(selectedNode.embedding_chunk_count)} بخش
+              </span>
+            )}
+            {!selectedNode.has_embedding && (
+              <span className="tag-pending">در انتظار ساخت بردار معنایی</span>
+            )}
+          </div>
+
+          <div className="full-note-body">{selectedNode.content}</div>
+        </>
+      )}
+
+      {otherNodes.length > 0 && !isEditingNode && (
+        <div className="manual-link-section">
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => {
+              setIsLinkingManual((prev) => !prev);
+              setNodeError(null);
+            }}
+          >
+            {isLinkingManual ? "بستن اتصال دستی" : "+ اتصال دستی به نوشتهٔ دیگر"}
+          </button>
+
+          {isLinkingManual && (
+            <form className="manual-link-form" onSubmit={handleCreateManualLink}>
+              <label className="field-block">
+                <span className="field-label">نوشتهٔ مقصد</span>
+                <select
+                  className="select-input"
+                  value={targetNodeId}
+                  onChange={(e) => setTargetNodeId(e.target.value)}
+                >
+                  <option value="">یک نوشته انتخاب کن...</option>
+                  {otherNodes.map((node) => (
+                    <option key={node.id} value={node.id}>
+                      {node.title || node.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <EdgeAnnotationFields
+                dimensions={dimensions}
+                concepts={concepts}
+                dimensionId={manualDimId}
+                conceptName={manualConceptName}
+                intensity={manualIntensity}
+                note={manualNote}
+                onChangeDimensionId={setManualDimId}
+                onChangeConceptName={setManualConceptName}
+                onChangeIntensity={setManualIntensity}
+                onChangeNote={setManualNote}
+                onDimensionCreated={onDimensionCreated}
+              />
+
+              <button
+                type="submit"
+                className="primary-btn"
+                disabled={
+                  savingManual ||
+                  !targetNodeId ||
+                  (manualDimId === null && !manualConceptName.trim() && !manualNote.trim())
+                }
+              >
+                {savingManual ? "در حال ثبت..." : "ایجاد پیوند دستی"}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
 
       <div className="inspector-connections">
         <h4 className="connections-heading">
@@ -116,8 +553,8 @@ export function InspectorPanel({
         </h4>
         {connectedEdges.length === 0 ? (
           <p className="empty-copy">
-            در آستانهٔ حساسیت فعلی، خطی به این نوشته وصل نیست. می‌توانی اسلایدر را به سمت ظریف‌تر
-            حرکت دهی.
+            در آستانهٔ حساسیت فعلی، خطی به این نوشته وصل نیست. می‌توانی اسلایدر را پایین‌تر بیاوری
+            یا دستی خط بکشی.
           </p>
         ) : (
           <ul className="connection-list">
@@ -136,8 +573,22 @@ export function InspectorPanel({
                     className="connection-btn"
                     onClick={() => onSelectEdge(edge.id)}
                   >
-                    <span>{otherNode?.label ?? "نوشته"}</span>
-                    {pct !== null && <span className="connection-score">{pct}٪</span>}
+                    <span className="connection-main">
+                      {edge.dimension_color && (
+                        <span
+                          className="dim-dot"
+                          style={{ backgroundColor: edge.dimension_color }}
+                        />
+                      )}
+                      <span>{otherNode?.label ?? "نوشته"}</span>
+                    </span>
+                    <span className="connection-score">
+                      {edge.status === "accepted"
+                        ? edge.concept_name || edge.dimension_name || "معنادار"
+                        : pct !== null
+                          ? `خام ${pct}٪`
+                          : "خام"}
+                    </span>
                   </button>
                 </li>
               );

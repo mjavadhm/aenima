@@ -1,15 +1,16 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_, select
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.base import get_db
 from app.db.models import Edge, Node, NodeEmbedding
-from app.schemas import EdgeSummaryOut, NoteCreate, NoteDetailOut, NoteOut
+from app.schemas import NoteCreate, NoteDetailOut, NoteOut, NoteUpdate
 from app.services.discovery import process_node_embedding
+from app.services.edge_presenter import serialize_edges
 
 router = APIRouter(prefix="/api/notes", tags=["notes"])
 
@@ -22,6 +23,16 @@ def get_embedding_chunk_counts(db: Session, model: str) -> dict[UUID, int]:
         .group_by(NodeEmbedding.node_id)
     ).all()
     return {node_id: int(count) for node_id, count in rows}
+
+
+def _get_node_chunk_count(db: Session, node_id: UUID, model: str) -> int:
+    count = db.scalar(
+        select(func.count(NodeEmbedding.id)).where(
+            NodeEmbedding.node_id == node_id,
+            NodeEmbedding.model == model,
+        )
+    )
+    return int(count or 0)
 
 
 def _to_note_out(node: Node, chunk_count: int) -> NoteOut:
@@ -92,16 +103,7 @@ def get_note(note_id: UUID, db: Session = Depends(get_db)) -> NoteDetailOut:
     if node is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found.")
 
-    chunk_count = (
-        db.scalar(
-            select(func.count(NodeEmbedding.id)).where(
-                NodeEmbedding.node_id == node.id,
-                NodeEmbedding.model == settings.gemini_embedding_model,
-            )
-        )
-        or 0
-    )
-
+    chunk_count = _get_node_chunk_count(db, node.id, settings.gemini_embedding_model)
     edges = db.scalars(
         select(Edge)
         .where(
@@ -111,8 +113,77 @@ def get_note(note_id: UUID, db: Session = Depends(get_db)) -> NoteDetailOut:
         .order_by(Edge.similarity.desc().nullslast(), Edge.created_at.desc())
     ).all()
 
-    base_note = _to_note_out(node, int(chunk_count))
+    base_note = _to_note_out(node, chunk_count)
     return NoteDetailOut(
         **base_note.model_dump(),
-        edges=[EdgeSummaryOut.model_validate(edge) for edge in edges],
+        edges=serialize_edges(db, list(edges)),
     )
+
+
+@router.patch("/{note_id}", response_model=NoteOut)
+def update_note(
+    note_id: UUID,
+    payload: NoteUpdate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> NoteOut:
+    """Edit note metadata or content while preserving accepted/rejected/manual edges."""
+    settings = get_settings()
+    node = db.get(Node, note_id)
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found.")
+
+    fields = payload.model_fields_set
+    if "title" in fields:
+        node.title = payload.title
+    if "occurred_at" in fields and payload.occurred_at is not None:
+        node.occurred_at = payload.occurred_at
+    if "occurred_precision" in fields and payload.occurred_precision is not None:
+        node.occurred_precision = payload.occurred_precision
+    if "impact" in fields:
+        node.impact = payload.impact
+    if "is_exception" in fields and payload.is_exception is not None:
+        node.is_exception = payload.is_exception
+
+    content_changed = (
+        "content" in fields
+        and payload.content is not None
+        and payload.content != node.content
+    )
+    if content_changed and payload.content is not None:
+        node.content = payload.content
+        # Invalidate old embeddings and unreviewed suggested edges only; keep user decisions intact.
+        db.execute(
+            delete(NodeEmbedding).where(
+                NodeEmbedding.node_id == node.id,
+                NodeEmbedding.model == settings.gemini_embedding_model,
+            )
+        )
+        db.execute(
+            delete(Edge).where(
+                Edge.origin == "ai_suggested",
+                Edge.status == "suggested",
+                or_(Edge.source_id == node.id, Edge.target_id == node.id),
+            )
+        )
+
+    db.commit()
+    db.refresh(node)
+
+    if content_changed:
+        background_tasks.add_task(process_node_embedding, node.id)
+        return _to_note_out(node, chunk_count=0)
+
+    chunk_count = _get_node_chunk_count(db, node.id, settings.gemini_embedding_model)
+    return _to_note_out(node, chunk_count=chunk_count)
+
+
+@router.delete("/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_note(note_id: UUID, db: Session = Depends(get_db)) -> Response:
+    """Delete a note and cascade-remove its embeddings and connected edges."""
+    node = db.get(Node, note_id)
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found.")
+    db.delete(node)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

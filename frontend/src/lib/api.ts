@@ -1,9 +1,15 @@
 import type {
+  ConceptItem,
+  CreateEdgePayload,
   CreateNotePayload,
+  DimensionItem,
+  GraphEdge,
   GraphResponse,
   HealthResponse,
   NoteItem,
   SyncEmbeddingsResponse,
+  UpdateEdgePayload,
+  UpdateNotePayload,
 } from "../types";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -26,6 +32,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       // Fall back to status-based error text.
     }
     throw new Error(message);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
   }
 
   return (await response.json()) as T;
@@ -51,7 +61,20 @@ export function createNote(payload: CreateNotePayload): Promise<NoteItem> {
   });
 }
 
-export function fetchGraph(minSimilarity = 0.45): Promise<GraphResponse> {
+export function updateNote(noteId: string, payload: UpdateNotePayload): Promise<NoteItem> {
+  return requestJson<NoteItem>(`/api/notes/${noteId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteNote(noteId: string): Promise<void> {
+  return requestJson<void>(`/api/notes/${noteId}`, {
+    method: "DELETE",
+  });
+}
+
+export function fetchGraph(minSimilarity = 0.65): Promise<GraphResponse> {
   const params = new URLSearchParams({
     min_similarity: minSimilarity.toFixed(2),
     status: "all",
@@ -62,5 +85,44 @@ export function fetchGraph(minSimilarity = 0.45): Promise<GraphResponse> {
 export function syncMissingEmbeddings(): Promise<SyncEmbeddingsResponse> {
   return requestJson<SyncEmbeddingsResponse>("/api/system/sync-embeddings", {
     method: "POST",
+  });
+}
+
+export function fetchDimensions(): Promise<DimensionItem[]> {
+  return requestJson<DimensionItem[]>("/api/dimensions");
+}
+
+export function createDimension(payload: {
+  name: string;
+  color: string;
+  description?: string | null;
+}): Promise<DimensionItem> {
+  return requestJson<DimensionItem>("/api/dimensions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchConcepts(): Promise<ConceptItem[]> {
+  return requestJson<ConceptItem[]>("/api/concepts");
+}
+
+export function createManualEdge(payload: CreateEdgePayload): Promise<GraphEdge> {
+  return requestJson<GraphEdge>("/api/edges", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateEdge(edgeId: string, payload: UpdateEdgePayload): Promise<GraphEdge> {
+  return requestJson<GraphEdge>(`/api/edges/${edgeId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteEdge(edgeId: string): Promise<void> {
+  return requestJson<void>(`/api/edges/${edgeId}`, {
+    method: "DELETE",
   });
 }

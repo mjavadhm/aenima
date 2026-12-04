@@ -3,9 +3,22 @@ import { InspectorPanel } from "./components/InspectorPanel";
 import { MindGraph } from "./components/MindGraph";
 import { NoteComposer } from "./components/NoteComposer";
 import { NoteListPanel } from "./components/NoteListPanel";
-import { fetchGraph, fetchHealth, fetchNotes, syncMissingEmbeddings } from "./lib/api";
+import {
+  fetchConcepts,
+  fetchDimensions,
+  fetchGraph,
+  fetchHealth,
+  fetchNotes,
+  syncMissingEmbeddings,
+} from "./lib/api";
 import { toPersianDigits } from "./lib/jalali";
-import type { GraphResponse, HealthResponse, NoteItem } from "./types";
+import type {
+  ConceptItem,
+  DimensionItem,
+  GraphResponse,
+  HealthResponse,
+  NoteItem,
+} from "./types";
 
 type DeskTab = "write" | "archive";
 type MobileView = "graph" | "desk";
@@ -13,12 +26,14 @@ type MobileView = "graph" | "desk";
 export function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [dimensions, setDimensions] = useState<DimensionItem[]>([]);
+  const [concepts, setConcepts] = useState<ConceptItem[]>([]);
   const [graph, setGraph] = useState<GraphResponse>({
     nodes: [],
     edges: [],
     meta: { total_nodes: 0, embedded_nodes: 0, missing_embeddings: 0 },
   });
-  const [minSimilarity, setMinSimilarity] = useState(0.75);
+  const [minSimilarity, setMinSimilarity] = useState(0.8);
   const [deskTab, setDeskTab] = useState<DeskTab>("write");
   const [mobileView, setMobileView] = useState<MobileView>("graph");
   const [exceptionOnly, setExceptionOnly] = useState(false);
@@ -30,14 +45,18 @@ export function App() {
 
   const loadWorkspace = useCallback(async () => {
     try {
-      const [healthData, notesData, graphData] = await Promise.all([
+      const [healthData, notesData, graphData, dimsData, conceptsData] = await Promise.all([
         fetchHealth(),
         fetchNotes(false),
-        fetchGraph(0.45),
+        fetchGraph(0.65),
+        fetchDimensions(),
+        fetchConcepts(),
       ]);
       setHealth(healthData);
       setNotes(notesData);
       setGraph(graphData);
+      setDimensions(dimsData);
+      setConcepts(conceptsData);
       setError(null);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "ارتباط با حافظهٔ آرشیو برقرار نشد.");
@@ -52,7 +71,6 @@ export function App() {
 
   const missingEmbeddings = graph.meta.missing_embeddings;
 
-  // Poll gently while background embedding generation is catching up on newly created notes.
   useEffect(() => {
     if (missingEmbeddings === 0) return;
     const timer = window.setInterval(() => {
@@ -102,6 +120,10 @@ export function App() {
     },
     [loadWorkspace]
   );
+
+  const handleDimensionCreated = useCallback((dimension: DimensionItem) => {
+    setDimensions((prev) => [...prev, dimension]);
+  }, []);
 
   const handleSyncEmbeddings = async () => {
     if (syncing) return;
@@ -193,10 +215,15 @@ export function App() {
             <InspectorPanel
               selectedNode={selectedNode}
               selectedEdge={selectedEdge}
+              allNodes={graph.nodes}
               nodeMap={nodeMap}
               edges={visibleEdges}
+              dimensions={dimensions}
+              concepts={concepts}
               onSelectNode={(id) => handleSelectNode(id)}
               onSelectEdge={(id) => handleSelectEdge(id)}
+              onDimensionCreated={handleDimensionCreated}
+              onRefresh={loadWorkspace}
               onClose={() => {
                 setSelectedNodeId(null);
                 setSelectedEdgeId(null);

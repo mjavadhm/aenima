@@ -1,48 +1,28 @@
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { createNote } from "../lib/api";
-import {
-  PERSIAN_MONTHS,
-  gregorianToJalali,
-  jalaliMonthLength,
-  jalaliToIso,
-  toPersianDigits,
-} from "../lib/jalali";
+import { toPersianDigits } from "../lib/jalali";
 import type { NoteItem, OccurredPrecision } from "../types";
+import {
+  JalaliDateFields,
+  type JalaliSelection,
+  buildJalaliSelection,
+  selectionToOccurredPayload,
+} from "./JalaliDateFields";
 
 interface NoteComposerProps {
   onCreated: (note: NoteItem) => void;
 }
 
 export function NoteComposer({ onCreated }: NoteComposerProps) {
-  const todayJalali = useMemo(() => gregorianToJalali(new Date()), []);
-  const yearOptions = useMemo(() => {
-    const startYear = 1360;
-    const years: number[] = [];
-    for (let y = todayJalali.jy; y >= startYear; y -= 1) {
-      years.push(y);
-    }
-    return years;
-  }, [todayJalali.jy]);
-
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [timeMode, setTimeMode] = useState<"now" | "past">("now");
-  const [precision, setPrecision] = useState<OccurredPrecision>("day");
-  const [jy, setJy] = useState(todayJalali.jy);
-  const [jm, setJm] = useState(todayJalali.jm);
-  const [jd, setJd] = useState(todayJalali.jd);
+  const [jalaliDate, setJalaliDate] = useState<JalaliSelection>(() => buildJalaliSelection());
   const [impact, setImpact] = useState<number | null>(null);
   const [isException, setIsException] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedFeedback, setSavedFeedback] = useState(false);
-
-  const maxDayInMonth = jalaliMonthLength(jy, jm);
-  const safeDay = Math.min(jd, maxDayInMonth);
-  const dayOptions = useMemo(
-    () => Array.from({ length: maxDayInMonth }, (_, i) => i + 1),
-    [maxDayInMonth]
-  );
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -57,10 +37,9 @@ export function NoteComposer({ onCreated }: NoteComposerProps) {
       let occurredPrecision: OccurredPrecision = "exact";
 
       if (timeMode === "past") {
-        occurredPrecision = precision;
-        const targetMonth = precision === "year" ? 7 : jm;
-        const targetDay = precision === "day" ? safeDay : 15;
-        occurredAt = jalaliToIso(jy, targetMonth, targetDay);
+        const resolved = selectionToOccurredPayload(jalaliDate);
+        occurredAt = resolved.occurred_at;
+        occurredPrecision = resolved.occurred_precision;
       }
 
       const created = await createNote({
@@ -75,6 +54,7 @@ export function NoteComposer({ onCreated }: NoteComposerProps) {
       setTitle("");
       setContent("");
       setTimeMode("now");
+      setJalaliDate(buildJalaliSelection());
       setImpact(null);
       setIsException(false);
       setSavedFeedback(true);
@@ -140,73 +120,7 @@ export function NoteComposer({ onCreated }: NoteComposerProps) {
           </button>
         </div>
 
-        {timeMode === "past" && (
-          <div className="jalali-picker">
-            <div className="precision-row">
-              <label className="mini-field">
-                <span className="mini-label">دقت</span>
-                <select
-                  className="select-input"
-                  value={precision}
-                  onChange={(e) => setPrecision(e.target.value as OccurredPrecision)}
-                >
-                  <option value="day">روز دقیق</option>
-                  <option value="month">فقط ماه و سال</option>
-                  <option value="year">فقط سال</option>
-                </select>
-              </label>
-
-              <label className="mini-field">
-                <span className="mini-label">سال</span>
-                <select
-                  className="select-input"
-                  value={jy}
-                  onChange={(e) => setJy(Number(e.target.value))}
-                >
-                  {yearOptions.map((y) => (
-                    <option key={y} value={y}>
-                      {toPersianDigits(y)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {precision !== "year" && (
-                <label className="mini-field">
-                  <span className="mini-label">ماه</span>
-                  <select
-                    className="select-input"
-                    value={jm}
-                    onChange={(e) => setJm(Number(e.target.value))}
-                  >
-                    {PERSIAN_MONTHS.map((name, idx) => (
-                      <option key={name} value={idx + 1}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              {precision === "day" && (
-                <label className="mini-field">
-                  <span className="mini-label">روز</span>
-                  <select
-                    className="select-input"
-                    value={safeDay}
-                    onChange={(e) => setJd(Number(e.target.value))}
-                  >
-                    {dayOptions.map((day) => (
-                      <option key={day} value={day}>
-                        {toPersianDigits(day)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </div>
-          </div>
-        )}
+        {timeMode === "past" && <JalaliDateFields value={jalaliDate} onChange={setJalaliDate} />}
       </div>
 
       <div className="composer-meta-row">

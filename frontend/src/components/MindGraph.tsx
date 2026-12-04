@@ -48,9 +48,14 @@ export function MindGraph({
     [edges, minSimilarity]
   );
 
+  const acceptedCount = useMemo(
+    () => visibleEdges.filter((edge) => edge.status === "accepted").length,
+    [visibleEdges]
+  );
+  const suggestedCount = visibleEdges.length - acceptedCount;
+
   const hasNodes = nodes.length > 0;
 
-  // Initialize Cytoscape instance once when at least 1 real node exists.
   useEffect(() => {
     const container = containerRef.current;
     if (!container || !hasNodes) {
@@ -117,19 +122,20 @@ export function MindGraph({
         {
           selector: "edge",
           style: {
-            "curve-style": "haystack",
+            "curve-style": "bezier",
+            "control-point-step-size": 36,
             width: (edge: EdgeSingular) => {
-              const sim = Number(edge.data("similarity") ?? 0.65);
-              const ratio = Math.min(1, Math.max(0, (sim - 0.45) / 0.5));
-              return 1.2 + ratio * 2.0;
+              const sim = Number(edge.data("similarity") ?? 0.78);
+              const ratio = Math.min(1, Math.max(0, (sim - 0.65) / 0.3));
+              return 1.3 + ratio * 1.9;
             },
             "line-color": "#949ba8",
             "line-style": "dashed",
             "line-dash-pattern": [5, 5],
             opacity: (edge: EdgeSingular) => {
-              const sim = Number(edge.data("similarity") ?? 0.65);
-              const ratio = Math.min(1, Math.max(0, (sim - 0.45) / 0.5));
-              return 0.35 + ratio * 0.5;
+              const sim = Number(edge.data("similarity") ?? 0.78);
+              const ratio = Math.min(1, Math.max(0, (sim - 0.65) / 0.3));
+              return 0.4 + ratio * 0.45;
             },
           },
         },
@@ -137,15 +143,25 @@ export function MindGraph({
           selector: "edge[status = 'accepted']",
           style: {
             "line-style": "solid",
-            "line-color": "#d4a359",
-            opacity: 0.9,
+            "line-color": "data(color)",
+            width: 2.5,
+            opacity: 0.92,
+            label: "data(edgeLabel)",
+            color: "#eae5dc",
+            "font-family": "Vazirmatn, sans-serif",
+            "font-size": 10,
+            "text-background-color": "#141923",
+            "text-background-opacity": 0.85,
+            "text-background-padding": "3px",
+            "text-background-shape": "roundrectangle",
+            "text-rotation": "none",
           },
         },
         {
           selector: "edge.is-selected",
           style: {
             "line-color": "#d4a359",
-            width: 3.2,
+            width: 3.4,
             opacity: 1,
           },
         },
@@ -181,7 +197,6 @@ export function MindGraph({
     };
   }, [hasNodes]);
 
-  // Sync nodes and edges without resetting layout when only the similarity slider moves.
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy || nodes.length === 0) return;
@@ -211,7 +226,9 @@ export function MindGraph({
         source: edge.source_id,
         target: edge.target_id,
         status: edge.status,
-        similarity: edge.similarity ?? 0.65,
+        similarity: edge.similarity ?? 0.8,
+        color: edge.dimension_color || "#d4a359",
+        edgeLabel: edge.concept_name || edge.dimension_name || "",
       },
     }));
 
@@ -232,8 +249,8 @@ export function MindGraph({
           name: "cose",
           animate: !prefersReducedMotion,
           animationDuration: 450,
-          nodeRepulsion: () => 8500,
-          idealEdgeLength: () => 125,
+          nodeRepulsion: () => 9500,
+          idealEdgeLength: () => 135,
           padding: 48,
           fit: true,
         }).run();
@@ -241,7 +258,6 @@ export function MindGraph({
     }
   }, [nodes, visibleEdges]);
 
-  // Highlight selected node/edge and softly dim unrelated elements.
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
@@ -282,8 +298,8 @@ export function MindGraph({
       name: "cose",
       animate: true,
       animationDuration: 400,
-      nodeRepulsion: () => 8500,
-      idealEdgeLength: () => 125,
+      nodeRepulsion: () => 9500,
+      idealEdgeLength: () => 135,
       padding: 48,
       fit: true,
     }).run();
@@ -294,15 +310,15 @@ export function MindGraph({
       <div className="graph-toolbar">
         <div className="slider-group">
           <label htmlFor="similarity-slider" className="slider-label">
-            حساسیت پیوندها ({toPersianDigits(Math.round(minSimilarity * 100))}٪)
+            حساسیت خط‌های خام ({toPersianDigits(Math.round(minSimilarity * 100))}٪)
           </label>
           <div className="slider-track-wrap">
             <span className="slider-end">ظریف‌تر</span>
             <input
               id="similarity-slider"
               type="range"
-              min={0.5}
-              max={0.96}
+              min={0.65}
+              max={0.95}
               step={0.01}
               value={minSimilarity}
               onChange={(e) => onChangeMinSimilarity(Number(e.target.value))}
@@ -317,7 +333,7 @@ export function MindGraph({
               ? "حافظه هنوز خالی است"
               : nodes.length === 1
                 ? "۱ نوشته در بوم"
-                : `${toPersianDigits(nodes.length)} نوشته و ${toPersianDigits(visibleEdges.length)} خط`}
+                : `${toPersianDigits(nodes.length)} نوشته، ${toPersianDigits(acceptedCount)} خط معنادار و ${toPersianDigits(suggestedCount)} خط خام`}
           </span>
           {nodes.length > 1 && (
             <button type="button" className="ghost-btn" onClick={handleRelayout}>

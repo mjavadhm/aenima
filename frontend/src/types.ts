@@ -26,6 +26,35 @@ export interface CreateNotePayload {
   is_exception?: boolean;
 }
 
+export interface UpdateNotePayload {
+  title?: string | null;
+  content?: string;
+  occurred_at?: string;
+  occurred_precision?: OccurredPrecision;
+  impact?: number | null;
+  is_exception?: boolean;
+}
+
+export interface DimensionItem {
+  id: number;
+  name: string;
+  color: string;
+  description: string | null;
+  sort_order: number;
+  edge_count: number;
+  created_at: string;
+}
+
+export interface ConceptItem {
+  id: string;
+  name: string;
+  dimension_id: number | null;
+  description: string | null;
+  edge_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface GraphNode {
   id: string;
   type: string;
@@ -49,10 +78,34 @@ export interface GraphEdge {
   status: EdgeStatus;
   similarity: number | null;
   dimension_id: number | null;
+  dimension_name: string | null;
+  dimension_color: string | null;
   concept_id: string | null;
+  concept_name: string | null;
   note: string | null;
   intensity: number | null;
   created_at: string;
+}
+
+export interface CreateEdgePayload {
+  source_id: string;
+  target_id: string;
+  dimension_id?: number | null;
+  concept_id?: string | null;
+  concept_name?: string | null;
+  note?: string | null;
+  intensity?: number | null;
+}
+
+export interface UpdateEdgePayload {
+  status?: EdgeStatus;
+  dimension_id?: number | null;
+  clear_dimension?: boolean;
+  concept_id?: string | null;
+  concept_name?: string | null;
+  clear_concept?: boolean;
+  note?: string | null;
+  intensity?: number | null;
 }
 
 export interface GraphMeta {
