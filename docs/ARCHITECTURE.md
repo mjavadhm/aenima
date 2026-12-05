@@ -174,9 +174,11 @@ CREATE TABLE edges (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     source_id UUID NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
     target_id UUID NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    source_chunk_id BIGINT REFERENCES node_embeddings(id) ON DELETE CASCADE,
+    target_chunk_id BIGINT REFERENCES node_embeddings(id) ON DELETE CASCADE,
     origin VARCHAR(20) NOT NULL CHECK (origin IN ('ai_suggested', 'manual')),
     status VARCHAR(20) NOT NULL CHECK (status IN ('suggested', 'accepted', 'rejected')),
-    discovery_mode VARCHAR(24) CHECK (discovery_mode IN ('whole', 'whole_on_axes', 'chunk_on_axes') OR discovery_mode IS NULL),
+    discovery_mode VARCHAR(24) CHECK (discovery_mode IN ('whole', 'whole_on_axes', 'chunk_on_axes', 'chunk_to_chunk') OR discovery_mode IS NULL),
     axis_key VARCHAR(64),
     evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
     similarity REAL CHECK (similarity >= 0.0 AND similarity <= 1.0),
@@ -224,16 +226,17 @@ INSERT INTO dimensions (name, color, sort_order) VALUES
    - **بردار کل (`kind = 'whole'`):** کل متن یکپارچه با `gemini-embedding-2` (سقف پنجره `8192` توکن، آستانهٔ امن چانک `7800` توکن روی آخرین سرخط) Embed می‌شود.
    - **بخش‌های خطی (`kind = 'llm_chunk'`):** مدل `gemini-3.5-flash-lite` تنها شمارهٔ خط شروع و پایان بخش‌های هم‌انسجام متن را برمی‌گرداند (`extract_section_ranges`)؛ هیچ واژه‌ای تغییر داده یا خلاصه نمی‌شود و متنِ هر بازه مستقیماً با `gemini-embedding-2` Embed می‌گردد.
    - اگر درخواست به گوگل خطا خورد (مثلاً Rate Limit یا Timeout)، نود بدون ردیفِ کامل در `node_embeddings` باقی می‌ماند و با `POST /api/system/sync-embeddings` به‌صورت امن تکمیل می‌شود.
-3. **الگوریتم کشف یال‌ها در ۳ حالت (`discover_all_modes`):**
-   - **`whole` (کل به کل):** بیشینهٔ شباهت کسینوسی میان بردارهای `'whole'` هر دو نوشته، با کف پایهٔ `similarity_base_floor = 0.55` و سقف `similarity_top_k = 15`.
-   - **ساخت محورهای یکتاسازی‌شده (`build_deduplicated_axes`):** بخش‌های `'llm_chunk'` از همهٔ نودها به ترتیب زمان ثبت پیمایش می‌شوند. هر بخش با اولین محورهای نودهای *دیگر* (بدون ادغام دو بخش از یک نود در هم؛ `axis.seed.node_id != chunk.node_id`) مقایسه می‌شود و اگر شباهتش با بذر محور $\ge 0.78$ (`axis_dedup_threshold`) باشد به آن محور می‌پیوندد وگرنه یک محور تازه می‌سازد.
-   - **`whole_on_axes` (کل نود × محور):** بردار کل هر نود با بذر هر محور سنجیده می‌شود؛ نودهایی که امتیاز $\ge 0.74$ (`axis_whole_floor`) بگیرند به‌صورت **ستاره‌ای (`Hub-Star`)** به قوی‌ترین نودِ آن محور (`min(hub_score, other_score)`) وصل می‌شوند، حداکثر `2` یال به ازای هر جفت نود (`max_suggested_edges_per_pair`). شواهد در `evidence` شامل `axis_text` و امتیاز دو طرف است.
-   - **`chunk_on_axes` (چانک × محور):** بهترین چانک هر نود روی یک محور (با شباهت $\ge 0.74$ (`axis_chunk_floor`)) به‌صورت ستاره‌ای به نودِ صاحب محور (`axis.seed.node_id`) وصل می‌شود (بر پایهٔ `dot(hub_chunk, other_chunk) >= 0.74`) تا یال‌های متمرکز و قابل توضیح با `chunk_source` و `chunk_target` ساخته شوند (باز هم با سقف `2` یال موازی در هر جفت).
-4. **ذخیره با کف متناسب با زبان فارسی و اسلایدر UI:** با توجه به کف نویز زمینه در `gemini-embedding-2` روی فارسی (`~0.70`)، کفِ پیش‌فرض محورها روی `0.74` و بازهٔ اسلایدر گراف روی **`0.72` تا `0.92`** تنظیم شده است (پیش‌فرض نمایش: `0.78` در `chunk_on_axes` و `0.75` در `whole_on_axes` / `whole`). یال‌های `accepted` و `manual` همیشه مستقل از اسلایدر و حالت کشف روی بوم باقی می‌مانند.
+3. **الگوریتم کشف یال‌ها و دو نمای گراف (`discover_all_modes`):**
+   - **نمای ۱ — «نوشته‌ها» (`view_mode = 'notes'`، هر نوشته یک گره) با ۲ حالت کشف:**
+     - **`whole` (کل به کل):** بیشینهٔ شباهت کسینوسی میان بردارهای `'whole'` هر دو نوشته، با کف پایهٔ `similarity_base_floor = 0.55` و سقف `similarity_top_k = 15`.
+     - **`whole_on_axes` (کل به محور):** بخش‌های `'llm_chunk'` محورهای یکتاسازی‌شده را می‌سازند (`axis_dedup_threshold = 0.78`, `axis.seed.node_id != chunk.node_id`)؛ نودهایی که امتیاز بردار کل‌شان با محور $\ge 0.74$ (`axis_whole_floor`) باشد به‌صورت **ستاره‌ای (`Hub-Star`)** به قوی‌ترین نودِ آن محور وصل می‌شوند (حداکثر `2` یال موازی برای هر جفت).
+   - **نمای ۲ — «تکه‌ها» (`view_mode = 'chunks'`، هر چانک یک گرهٔ مستقل) با حالت کشف:**
+     - **`chunk_to_chunk` (چانک به چانک):** هر بخش `'llm_chunk'` به‌عنوان گرهٔ مستقل (`chunk:<id>`) روی گراف دیده می‌شود تا وزن هیچ خاطره‌ای در متن‌های طولانی رقیق نشود؛ یال‌ها بر پایهٔ شباهت کسینوسی مستقیم میان چانک‌های نوشته‌های مختلف (`chunk_to_chunk_floor = 0.72`، تا `top_k = 8` همسایه به ازای هر تکه) با ذخیرهٔ `source_chunk_id` و `target_chunk_id` و `axis_key = "<lo>:<hi>"` ساخته می‌شوند.
+4. **بازهٔ اسلایدر و رنگ‌آمیزی مینیمال:** کفِ نمایشی اسلایدر روی **`0.72` تا `0.92`** قرار دارد (پیش‌فرض `0.75` در نمای نوشته‌ها و `0.74` در نمای تکه‌ها). بوم گراف به‌صورت اختصاصی روی Canvas سیاه خالص (`#000000`) با خوشه‌بندی چندرنگ و تارهای نازک منحنی گرادیانی رندر می‌شود.
 
 ### ب) فلوی گراف، فیلترها و معنادهی (`Graph & Edge Review`)
 1. **واکشی گراف (`GET /api/graph`):** فرانت‌اند با پارامترهای فیلتر زیر درخواست می‌زند:
-   - `discovery_mode` و `min_similarity`: انتخاب حالت کشف (`chunk_on_axes` | `whole_on_axes` | `whole`) و آستانهٔ شباهت (فقط یال‌های `suggested` بالاتر از این عدد برمی‌گردند؛ یال‌های `accepted` مستقل از اسلایدر نمایش داده می‌شوند).
+   - `view_mode` (`notes` | `chunks`)، `discovery_mode` (`whole` | `whole_on_axes` | `chunk_to_chunk`) و `min_similarity`: تعیین نمای گره‌ها و آستانهٔ شباهت خط‌های پیشنهادی.
    - `status`: فیلتر وضعیت (`suggested`، `accepted` یا `all`؛ `rejected` هرگز به گراف نمی‌آید).
    - `dimension_ids`، `concept_ids` و `filter_logic` (`or` | `and`): فیلتر بر اساس جنس ارتباط یا مفهوم خاص؛ در حالت `and` تقاطعی، تنها جفتِ نوشته‌هایی برگردانده می‌شوند که همهٔ ابعاد یا مفاهیم انتخاب‌شده روی پیوندهای چندلایهٔ آن‌ها پوشش داده شده باشد.
    - `from_occurred` و `to_occurred`: فیلتر بازهٔ زمانی بر اساس `occurred_at`.
