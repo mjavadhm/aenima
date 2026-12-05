@@ -115,13 +115,16 @@ export function MindGraph({
         {
           selector: "node",
           style: {
-            "background-color": "#263044",
-            "border-color": "#eae5dc",
-            "border-width": 1.6,
+            "background-color": "#050910",
+            "border-color": "#38e8ff",
+            "border-width": 1.8,
+            "underlay-color": "#00f0ff",
+            "underlay-padding": 3,
+            "underlay-opacity": 0.08,
             width: 24,
             height: 24,
             label: "data(label)",
-            color: "#eae5dc",
+            color: "#f2f6ff",
             "font-family": "Vazirmatn, sans-serif",
             "font-size": 11,
             "text-valign": "bottom",
@@ -133,9 +136,12 @@ export function MindGraph({
         {
           selector: "node[isException = 'true']",
           style: {
-            "background-color": "#382f22",
-            "border-color": "#d4a359",
+            "background-color": "#1a1102",
+            "border-color": "#ffbe3b",
             "border-width": 2.4,
+            "underlay-color": "#ffbe3b",
+            "underlay-padding": 4,
+            "underlay-opacity": 0.16,
             width: 27,
             height: 27,
           },
@@ -143,9 +149,12 @@ export function MindGraph({
         {
           selector: "node.is-selected",
           style: {
-            "background-color": "#d4a359",
-            "border-color": "#eae5dc",
+            "background-color": "#00f0ff",
+            "border-color": "#ffffff",
             "border-width": 2.5,
+            "underlay-color": "#00f0ff",
+            "underlay-padding": 7,
+            "underlay-opacity": 0.3,
             width: 30,
             height: 30,
           },
@@ -153,17 +162,20 @@ export function MindGraph({
         {
           selector: "node.is-focused",
           style: {
-            "background-color": "#382f22",
-            "border-color": "#d4a359",
+            "background-color": "#071b24",
+            "border-color": "#00f0ff",
             "border-width": 3.2,
-            width: 31,
-            height: 31,
+            "underlay-color": "#00f0ff",
+            "underlay-padding": 9,
+            "underlay-opacity": 0.34,
+            width: 32,
+            height: 32,
           },
         },
         {
           selector: "node.is-dimmed",
           style: {
-            opacity: 0.28,
+            opacity: 0.24,
           },
         },
         {
@@ -173,16 +185,16 @@ export function MindGraph({
             "control-point-step-size": 36,
             width: (edge: EdgeSingular) => {
               const sim = Number(edge.data("similarity") ?? 0.78);
-              const ratio = Math.min(1, Math.max(0, (sim - 0.65) / 0.3));
+              const ratio = Math.min(1, Math.max(0, (sim - 0.72) / 0.2));
               return 1.3 + ratio * 1.9;
             },
-            "line-color": "#949ba8",
+            "line-color": "#00f0ff",
             "line-style": "dashed",
             "line-dash-pattern": [5, 5],
             opacity: (edge: EdgeSingular) => {
               const sim = Number(edge.data("similarity") ?? 0.78);
-              const ratio = Math.min(1, Math.max(0, (sim - 0.65) / 0.3));
-              return 0.4 + ratio * 0.45;
+              const ratio = Math.min(1, Math.max(0, (sim - 0.72) / 0.2));
+              return 0.35 + ratio * 0.55;
             },
           },
         },
@@ -191,14 +203,17 @@ export function MindGraph({
           style: {
             "line-style": "solid",
             "line-color": "data(color)",
+            "underlay-color": "data(color)",
+            "underlay-padding": 2,
+            "underlay-opacity": 0.16,
             width: 2.5,
-            opacity: 0.92,
+            opacity: 0.95,
             label: "data(edgeLabel)",
-            color: "#eae5dc",
+            color: "#f2f6ff",
             "font-family": "Vazirmatn, sans-serif",
             "font-size": 10,
-            "text-background-color": "#141923",
-            "text-background-opacity": 0.85,
+            "text-background-color": "#000000",
+            "text-background-opacity": 0.88,
             "text-background-padding": "3px",
             "text-background-shape": "roundrectangle",
             "text-rotation": "none",
@@ -207,7 +222,10 @@ export function MindGraph({
         {
           selector: "edge.is-selected",
           style: {
-            "line-color": "#d4a359",
+            "line-color": "#00f0ff",
+            "underlay-color": "#00f0ff",
+            "underlay-padding": 4,
+            "underlay-opacity": 0.28,
             width: 3.4,
             opacity: 1,
           },
@@ -274,7 +292,7 @@ export function MindGraph({
         target: edge.target_id,
         status: edge.status,
         similarity: edge.similarity ?? 0.8,
-        color: edge.dimension_color || "#d4a359",
+        color: edge.dimension_color || "#00f0ff",
         edgeLabel: edge.concept_name || edge.dimension_name || "",
       },
     }));
@@ -378,21 +396,23 @@ export function MindGraph({
             ))}
           </div>
 
-          <label htmlFor="similarity-slider" className="slider-label">
-            حساسیت ({toPersianDigits(Math.round(minSimilarity * 100))}٪)
-          </label>
-          <div className="slider-track-wrap">
-            <span className="slider-end">ظریف‌تر</span>
-            <input
-              id="similarity-slider"
-              type="range"
-              min={0.72}
-              max={0.92}
-              step={0.01}
-              value={minSimilarity}
-              onChange={(e) => onChangeMinSimilarity(Number(e.target.value))}
-            />
-            <span className="slider-end">قوی‌تر</span>
+          <div className="slider-row">
+            <label htmlFor="similarity-slider" className="slider-label">
+              حساسیت ({toPersianDigits(Math.round(minSimilarity * 100))}٪)
+            </label>
+            <div className="slider-track-wrap">
+              <span className="slider-end">ظریف</span>
+              <input
+                id="similarity-slider"
+                type="range"
+                min={0.72}
+                max={0.92}
+                step={0.01}
+                value={minSimilarity}
+                onChange={(e) => onChangeMinSimilarity(Number(e.target.value))}
+              />
+              <span className="slider-end">قوی</span>
+            </div>
           </div>
         </div>
 
