@@ -206,7 +206,7 @@ class Edge(Base):
         CheckConstraint("origin IN ('ai_suggested', 'manual')", name="ck_edges_origin"),
         CheckConstraint("status IN ('suggested', 'accepted', 'rejected')", name="ck_edges_status"),
         CheckConstraint(
-            "discovery_mode IN ('whole', 'whole_on_axes', 'chunk_on_axes') OR discovery_mode IS NULL",
+            "discovery_mode IN ('whole', 'whole_on_axes', 'chunk_on_axes', 'chunk_to_chunk') OR discovery_mode IS NULL",
             name="ck_edges_discovery_mode",
         ),
         CheckConstraint(
@@ -226,6 +226,8 @@ class Edge(Base):
         ),
         Index("idx_edges_source", "source_id"),
         Index("idx_edges_target", "target_id"),
+        Index("idx_edges_source_chunk", "source_chunk_id"),
+        Index("idx_edges_target_chunk", "target_chunk_id"),
         Index("idx_edges_status", "status"),
         Index("idx_edges_dimension", "dimension_id"),
         Index("idx_edges_concept", "concept_id"),
@@ -246,6 +248,16 @@ class Edge(Base):
         PGUUID(as_uuid=True),
         ForeignKey("nodes.id", ondelete="CASCADE"),
         nullable=False,
+    )
+    source_chunk_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("node_embeddings.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    target_chunk_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("node_embeddings.id", ondelete="CASCADE"),
+        nullable=True,
     )
     origin: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
