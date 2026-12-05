@@ -454,102 +454,87 @@ export function MindGraph({
         }
       }
 
-      // 4. Draw 3D-Shaded Glowing Crystal Spheres & Crisp Persian Labels
+      // 4. Draw Minimal Modern Neon Nodes & Crisp Persian Labels
       for (const item of displayCoords) {
         const { node, x, y } = item;
         const isSelected = selNodeId === node.id;
         const isFocused = focNodeId === node.id;
         const isLit = !hasHighlight || litNodes.has(node.id);
-        const alpha = isLit ? 1 : 0.22;
+        const alpha = isLit ? 1 : 0.2;
 
         const baseHue = node.isException ? "#ffbe3b" : "#00f0ff";
-        const breath = reducedMotion ? 0 : Math.sin(t * 2.1 + node.phase) * 0.08;
-        const r = node.radius * (isSelected ? 1.18 : isFocused ? 1.15 : 1) * (1 + breath);
+        const breath = reducedMotion ? 0 : Math.sin(t * 1.8 + node.phase) * 0.06;
+        const r = node.radius * (isSelected ? 1.24 : isFocused ? 1.2 : 1) * (1 + breath);
 
         ctx.save();
         ctx.globalAlpha = alpha;
 
-        // Expanding pulse halo for Focus Mode or selected node
+        // Expanding radar pulse ring when selected or focused
         if (isFocused || isSelected) {
-          const pulsePhase = reducedMotion ? 0.5 : (t * 0.85) % 1;
-          ctx.strokeStyle = hexToRgba(baseHue, (1 - pulsePhase) * 0.55);
-          ctx.lineWidth = 1.6;
+          const pulsePhase = reducedMotion ? 0.45 : (t * 0.75) % 1;
+          ctx.strokeStyle = hexToRgba(baseHue, (1 - pulsePhase) * 0.5);
+          ctx.lineWidth = 1.2;
           ctx.beginPath();
-          ctx.arc(x, y, r + 5 + pulsePhase * 16, 0, Math.PI * 2);
+          ctx.arc(x, y, r + 4 + pulsePhase * 15, 0, Math.PI * 2);
           ctx.stroke();
         }
 
-        // Outer ambient sphere glow
-        const halo = ctx.createRadialGradient(x, y, r * 0.4, x, y, r * 2.35);
-        halo.addColorStop(0, hexToRgba(baseHue, isSelected ? 0.45 : 0.24));
-        halo.addColorStop(0.55, hexToRgba(baseHue, 0.07));
+        // Soft diffused atmospheric neon glow
+        const halo = ctx.createRadialGradient(x, y, r * 0.2, x, y, r * 3.1);
+        halo.addColorStop(0, hexToRgba(baseHue, isSelected ? 0.5 : 0.28));
+        halo.addColorStop(0.45, hexToRgba(baseHue, 0.08));
         halo.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = halo;
         ctx.beginPath();
-        ctx.arc(x, y, r * 2.35, 0, Math.PI * 2);
+        ctx.arc(x, y, r * 3.1, 0, Math.PI * 2);
         ctx.fill();
 
-        // 3D Spherical Body (upper-left key light + deep obsidian underside)
-        const sphereGrad = ctx.createRadialGradient(
-          x - r * 0.34,
-          y - r * 0.34,
-          r * 0.1,
-          x,
-          y,
-          r
-        );
+        // Dark void mask so edges tuck cleanly behind the node
+        ctx.fillStyle = "#000000";
+        ctx.beginPath();
+        ctx.arc(x, y, r + 1.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Clean modern node core (smooth soft depth without glossy plastic spots)
+        const coreGrad = ctx.createRadialGradient(x, y, 0, x, y, r);
         if (isSelected) {
-          sphereGrad.addColorStop(0, "#ffffff");
-          sphereGrad.addColorStop(0.35, baseHue);
-          sphereGrad.addColorStop(0.85, "#062c38");
-          sphereGrad.addColorStop(1, "#02080d");
+          coreGrad.addColorStop(0, "#ffffff");
+          coreGrad.addColorStop(0.55, baseHue);
+          coreGrad.addColorStop(1, hexToRgba(baseHue, 0.7));
         } else if (node.isException) {
-          sphereGrad.addColorStop(0, "#fff2c2");
-          sphereGrad.addColorStop(0.28, "#ffbe3b");
-          sphereGrad.addColorStop(0.75, "#3d2604");
-          sphereGrad.addColorStop(1, "#0b0702");
+          coreGrad.addColorStop(0, "#ffe49e");
+          coreGrad.addColorStop(0.6, "#ffbe3b");
+          coreGrad.addColorStop(1, "rgba(180, 110, 10, 0.85)");
         } else {
-          sphereGrad.addColorStop(0, "#d8fbff");
-          sphereGrad.addColorStop(0.28, "#16b8d4");
-          sphereGrad.addColorStop(0.78, "#051926");
-          sphereGrad.addColorStop(1, "#01050a");
+          coreGrad.addColorStop(0, "#b8f9ff");
+          coreGrad.addColorStop(0.55, "#00e5ff");
+          coreGrad.addColorStop(1, "rgba(0, 130, 165, 0.85)");
         }
 
-        ctx.fillStyle = sphereGrad;
+        ctx.fillStyle = coreGrad;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
 
-        // Crisp luminous rim border
-        ctx.strokeStyle = hexToRgba(isSelected ? "#ffffff" : baseHue, isSelected ? 0.95 : 0.72);
-        ctx.lineWidth = isSelected || isFocused ? 2.2 : 1.35;
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.stroke();
+        // Crisp subtle ring only on selected / focused node
+        if (isSelected || isFocused) {
+          ctx.strokeStyle = hexToRgba("#ffffff", 0.85);
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(x, y, r + 2.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
 
-        // Specular catchlight crescent for tactile glass depth
-        ctx.fillStyle = "rgba(255, 255, 255, 0.58)";
-        ctx.beginPath();
-        ctx.ellipse(x - r * 0.33, y - r * 0.33, r * 0.22, r * 0.12, -Math.PI / 4, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Bottom-right subtle bounce rim arc
-        ctx.strokeStyle = hexToRgba(baseHue, 0.38);
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.arc(x, y, r - 2.2, 0.2, 1.35);
-        ctx.stroke();
-
-        // Crisp Persian label below orb
+        // Crisp Persian label below node
         const lines = wrapPersianLabel(node.label);
         if (lines.length > 0) {
           ctx.direction = "rtl";
           ctx.font = '500 11.5px "Vazirmatn", sans-serif';
           ctx.textAlign = "center";
           ctx.textBaseline = "top";
-          ctx.shadowColor = "rgba(0, 0, 0, 0.95)";
-          ctx.shadowBlur = 7;
-          ctx.fillStyle = isSelected ? "#ffffff" : "#eef3ff";
+          ctx.shadowColor = "rgba(0, 0, 0, 0.98)";
+          ctx.shadowBlur = 8;
+          ctx.fillStyle = isSelected ? "#ffffff" : "#e8eefc";
           const labelTop = y + r + 8;
           lines.forEach((line, lineIdx) => {
             ctx.fillText(line, x, labelTop + lineIdx * 16);

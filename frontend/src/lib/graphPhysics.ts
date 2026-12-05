@@ -44,9 +44,9 @@ function hashPhase(id: string): number {
 }
 
 export function computeNodeRadius(impact: number | null, degree: number): number {
-  const impactBoost = impact ? impact * 1.35 : 2.5;
-  const degreeBoost = Math.min(degree, 6) * 1.15;
-  return 13 + impactBoost + degreeBoost;
+  const impactBoost = impact ? impact * 0.55 : 0.9;
+  const degreeBoost = Math.min(degree, 6) * 0.45;
+  return 6 + impactBoost + degreeBoost;
 }
 
 export function buildSimNodes(
