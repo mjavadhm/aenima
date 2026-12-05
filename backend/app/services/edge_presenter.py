@@ -8,8 +8,12 @@ from app.db.models import Concept, Dimension, Edge
 from app.schemas import EdgeSummaryOut
 
 
-def serialize_edges(db: Session, edges: list[Edge]) -> list[EdgeSummaryOut]:
-    """Attach dimension name/color and concept name to serialized edges in bulk."""
+def serialize_edges(
+    db: Session,
+    edges: list[Edge],
+    graph_view: str = "notes",
+) -> list[EdgeSummaryOut]:
+    """Attach dimension name/color, concept name, and view endpoints to serialized edges."""
     if not edges:
         return []
 
@@ -30,14 +34,26 @@ def serialize_edges(db: Session, edges: list[Edge]) -> list[EdgeSummaryOut]:
     for edge in edges:
         dim = dimensions.get(edge.dimension_id) if edge.dimension_id is not None else None
         concept = concepts.get(edge.concept_id) if edge.concept_id is not None else None
+        src_chunk = getattr(edge, "source_chunk_id", None)
+        dst_chunk = getattr(edge, "target_chunk_id", None)
+        if graph_view == "chunks" and src_chunk is not None and dst_chunk is not None:
+            g_src = f"chunk:{src_chunk}"
+            g_dst = f"chunk:{dst_chunk}"
+        else:
+            g_src = str(edge.source_id)
+            g_dst = str(edge.target_id)
         result.append(
             EdgeSummaryOut(
                 id=edge.id,
                 source_id=edge.source_id,
                 target_id=edge.target_id,
+                source_chunk_id=src_chunk,
+                target_chunk_id=dst_chunk,
+                graph_source_id=g_src,
+                graph_target_id=g_dst,
                 origin=edge.origin,  # type: ignore[arg-type]
                 status=edge.status,  # type: ignore[arg-type]
-                discovery_mode=edge.discovery_mode,  # type: ignore[arg-type]
+                discovery_mode=edge.discovery_mode,
                 axis_key=edge.axis_key,
                 evidence=edge.evidence or {},
                 similarity=edge.similarity,

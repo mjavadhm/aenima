@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
-from app.db.models import Edge, Node
+from app.db.models import Edge, Node, NodeEmbedding
 from app.schemas import EdgeCreate, EdgeSummaryOut, EdgeUpdate
 from app.services.edge_presenter import (
     resolve_concept_id,
@@ -30,6 +30,25 @@ def create_manual_edge(payload: EdgeCreate, db: Session = Depends(get_db)) -> Ed
             detail="One or both connected notes were not found.",
         )
 
+    if payload.source_chunk_id is not None or payload.target_chunk_id is not None:
+        if payload.source_chunk_id is None or payload.target_chunk_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Both source_chunk_id and target_chunk_id must be provided together.",
+            )
+        src_chunk = db.get(NodeEmbedding, payload.source_chunk_id)
+        dst_chunk = db.get(NodeEmbedding, payload.target_chunk_id)
+        if (
+            src_chunk is None
+            or dst_chunk is None
+            or src_chunk.node_id != payload.source_id
+            or dst_chunk.node_id != payload.target_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Chunk endpoints do not match the selected notes.",
+            )
+
     dim_id = resolve_dimension_id(db, payload.dimension_id)
     concept_id = resolve_concept_id(db, payload.concept_id, payload.concept_name, dim_id)
 
@@ -42,6 +61,8 @@ def create_manual_edge(payload: EdgeCreate, db: Session = Depends(get_db)) -> Ed
     edge = Edge(
         source_id=payload.source_id,
         target_id=payload.target_id,
+        source_chunk_id=payload.source_chunk_id,
+        target_chunk_id=payload.target_chunk_id,
         origin="manual",
         status="accepted",
         dimension_id=dim_id,

@@ -5,7 +5,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.db.base import get_db
-from app.db.models import Edge, Node
+from app.db.models import Edge, Node, NodeEmbedding
 from app.main import app
 from app.services.graph_filters import (
     apply_graph_filters,
@@ -183,5 +183,96 @@ def test_graph_endpoint_applies_slice3_filters() -> None:
         assert body["meta"]["filtered_edges"] == 1
         assert {item["id"] for item in body["nodes"]} == {str(n2.id), str(n3.id)}
         assert [item["id"] for item in body["edges"]] == [str(e23.id)]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_graph_endpoint_chunks_view_returns_chunk_nodes_and_edges() -> None:
+    n1 = _node(days_ago=1, title="نوشته اول")
+    n2 = _node(days_ago=0, title="نوشته دوم")
+
+    c1 = NodeEmbedding(
+        id=101,
+        node_id=n1.id,
+        model="gemini-embedding-2",
+        kind="llm_chunk",
+        chunk_index=0,
+        start_line=0,
+        end_line=2,
+        chunk_text="بخش اول نوشته اول",
+        dimensions=3,
+        vector=[1.0, 0.0, 0.0],
+    )
+    c2 = NodeEmbedding(
+        id=102,
+        node_id=n1.id,
+        model="gemini-embedding-2",
+        kind="llm_chunk",
+        chunk_index=1,
+        start_line=3,
+        end_line=5,
+        chunk_text="بخش دوم نوشته اول",
+        dimensions=3,
+        vector=[0.0, 1.0, 0.0],
+    )
+    c3 = NodeEmbedding(
+        id=201,
+        node_id=n2.id,
+        model="gemini-embedding-2",
+        kind="llm_chunk",
+        chunk_index=0,
+        start_line=0,
+        end_line=2,
+        chunk_text="بخش مشابه دوم",
+        dimensions=3,
+        vector=[0.95, 0.31, 0.0],
+    )
+
+    e_chunks = Edge(
+        id=uuid4(),
+        source_id=n1.id,
+        target_id=n2.id,
+        source_chunk_id=101,
+        target_chunk_id=201,
+        origin="ai_suggested",
+        status="suggested",
+        discovery_mode="chunk_to_chunk",
+        axis_key="101:201",
+        similarity=0.91,
+        evidence={},
+        created_at=n2.created_at,
+        updated_at=n2.created_at,
+    )
+
+    mock_db = MagicMock()
+    mock_db.scalars.return_value.all.side_effect = [
+        [n2, n1],        # all_notes
+        [c3, c1, c2],    # chunk_rows
+        [e_chunks],      # raw_edges
+    ]
+    mock_db.execute.return_value.all.return_value = [
+        (n1.id, "whole", 1),
+        (n1.id, "llm_chunk", 2),
+        (n2.id, "whole", 1),
+        (n2.id, "llm_chunk", 1),
+    ]
+
+    app.dependency_overrides[get_db] = lambda: mock_db
+    try:
+        client = TestClient(app)
+        resp = client.get("/api/graph?view_mode=chunks&discovery_mode=chunk_to_chunk&min_similarity=0.72")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["meta"]["total_nodes"] == 2
+        assert body["meta"]["filtered_nodes"] == 3
+        assert body["meta"]["filtered_edges"] == 1
+        assert {item["id"] for item in body["nodes"]} == {"chunk:101", "chunk:102", "chunk:201"}
+        c101 = next(item for item in body["nodes"] if item["id"] == "chunk:101")
+        assert c101["note_id"] == str(n1.id)
+        assert c101["parent_title"] == "نوشته اول"
+        assert c101["content"] == "بخش اول نوشته اول"
+        edge_out = body["edges"][0]
+        assert edge_out["graph_source_id"] == "chunk:101"
+        assert edge_out["graph_target_id"] == "chunk:201"
     finally:
         app.dependency_overrides.clear()

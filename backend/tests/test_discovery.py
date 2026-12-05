@@ -174,7 +174,7 @@ def test_notes_and_graph_endpoints_smoke(monkeypatch: pytest.MonkeyPatch) -> Non
         target_id=uuid4(),
         origin="ai_suggested",
         status="suggested",
-        discovery_mode="chunk_on_axes",
+        discovery_mode="whole_on_axes",
         axis_key="1",
         evidence={"axis_text": "متن محور"},
         similarity=0.83,
@@ -198,7 +198,7 @@ def test_notes_and_graph_endpoints_smoke(monkeypatch: pytest.MonkeyPatch) -> Non
     app.dependency_overrides[get_db] = override_get_db
     try:
         client = TestClient(app)
-        resp = client.get("/api/graph?min_similarity=0.60&discovery_mode=chunk_on_axes")
+        resp = client.get("/api/graph?min_similarity=0.60&view_mode=notes&discovery_mode=whole_on_axes")
         assert resp.status_code == 200
         body = resp.json()
         assert body["meta"] == {
@@ -212,7 +212,7 @@ def test_notes_and_graph_endpoints_smoke(monkeypatch: pytest.MonkeyPatch) -> Non
         assert body["nodes"][0]["is_exception"] is True
         assert len(body["edges"]) == 1
         assert body["edges"][0]["similarity"] == pytest.approx(0.83, abs=1e-4)
-        assert body["edges"][0]["discovery_mode"] == "chunk_on_axes"
+        assert body["edges"][0]["discovery_mode"] == "whole_on_axes"
         assert body["edges"][0]["evidence"] == {"axis_text": "متن محور"}
     finally:
         app.dependency_overrides.clear()

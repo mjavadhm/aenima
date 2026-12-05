@@ -8,7 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 PrecisionType = Literal["exact", "day", "month", "year"]
 EdgeOriginType = Literal["ai_suggested", "manual"]
 EdgeStatusType = Literal["suggested", "accepted", "rejected"]
-DiscoveryModeType = Literal["whole", "whole_on_axes", "chunk_on_axes"]
+DiscoveryModeType = Literal["whole", "whole_on_axes", "chunk_to_chunk"]
+GraphViewMode = Literal["notes", "chunks"]
 GraphStatusFilter = Literal["all", "suggested", "accepted"]
 GraphFilterLogic = Literal["or", "and"]
 
@@ -158,10 +159,12 @@ class ConceptOut(BaseModel):
 
 
 class EdgeCreate(BaseModel):
-    """Payload for creating a manual connection between two nodes."""
+    """Payload for creating a manual connection between two nodes or two chunks."""
 
     source_id: UUID
     target_id: UUID
+    source_chunk_id: int | None = None
+    target_chunk_id: int | None = None
     dimension_id: int | None = None
     concept_id: UUID | None = None
     concept_name: str | None = Field(default=None, max_length=150)
@@ -200,9 +203,13 @@ class EdgeSummaryOut(BaseModel):
     id: UUID
     source_id: UUID
     target_id: UUID
+    source_chunk_id: int | None = None
+    target_chunk_id: int | None = None
+    graph_source_id: str | None = None
+    graph_target_id: str | None = None
     origin: EdgeOriginType
     status: EdgeStatusType
-    discovery_mode: DiscoveryModeType | None = None
+    discovery_mode: str | None = None
     axis_key: str | None = None
     evidence: dict[str, Any] = Field(default_factory=dict)
     similarity: float | None = None
@@ -253,9 +260,14 @@ class NoteDetailOut(NoteOut):
 
 
 class GraphNodeOut(BaseModel):
-    """Graph node representation for Cytoscape rendering."""
+    """Graph node representation (a full note in Notes view or an LLM chunk in Chunks view)."""
 
-    id: UUID
+    id: str
+    note_id: UUID | None = None
+    chunk_id: int | None = None
+    start_line: int | None = None
+    end_line: int | None = None
+    parent_title: str | None = None
     type: str
     title: str | None = None
     label: str
