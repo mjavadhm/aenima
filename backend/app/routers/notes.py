@@ -32,7 +32,8 @@ def get_embedding_kind_counts(db: Session, model: str) -> dict[UUID, tuple[int, 
     return {node_id: (pair[0], pair[1]) for node_id, pair in counts.items()}
 
 
-def _get_node_kind_counts(db: Session, node_id: UUID, model: str) -> tuple[int, int]:
+def get_node_kind_counts(db: Session, node_id: UUID, model: str) -> tuple[int, int]:
+    """Return (whole_count, llm_chunk_count) for a single node on the active model."""
     rows = db.execute(
         select(NodeEmbedding.kind, func.count(NodeEmbedding.id))
         .where(NodeEmbedding.node_id == node_id, NodeEmbedding.model == model)
@@ -46,6 +47,9 @@ def _get_node_kind_counts(db: Session, node_id: UUID, model: str) -> tuple[int, 
         elif kind == "llm_chunk":
             llm_count = int(count)
     return whole_count, llm_count
+
+
+_get_node_kind_counts = get_node_kind_counts
 
 
 def _to_note_out(node: Node, counts: tuple[int, int]) -> NoteOut:

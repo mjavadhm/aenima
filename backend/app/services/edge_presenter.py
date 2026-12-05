@@ -4,8 +4,75 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import Concept, Dimension, Edge
-from app.schemas import EdgeSummaryOut
+from app.db.models import Concept, Dimension, Edge, Node, NodeEmbedding
+from app.schemas import EdgeSummaryOut, GraphNodeOut
+
+
+def build_text_label(title: str | None, content: str) -> str:
+    """Build a concise graph label from optional title or leading words of text."""
+    if title:
+        clean = " ".join(title.split())
+        return clean if len(clean) <= 42 else f"{clean[:39].rstrip()}…"
+
+    first_line = next((line.strip() for line in content.splitlines() if line.strip()), "")
+    words = first_line.split()
+    preview = " ".join(words[:6])
+    if len(preview) > 40:
+        return f"{preview[:37].rstrip()}…"
+    if len(words) > 6 or len(content.strip()) > len(preview):
+        return f"{preview}…"
+    return preview or "بدون عنوان"
+
+
+def serialize_note_graph_node(node: Node, counts: tuple[int, int]) -> GraphNodeOut:
+    """Serialize a full note node for Graph / Edge detail views."""
+    whole_count, llm_count = counts
+    return GraphNodeOut(
+        id=str(node.id),
+        note_id=node.id,
+        chunk_id=None,
+        parent_title=None,
+        type=node.type,
+        title=node.title,
+        label=build_text_label(node.title, node.content),
+        content=node.content,
+        occurred_at=node.occurred_at,
+        occurred_precision=node.occurred_precision,  # type: ignore[arg-type]
+        impact=node.impact,
+        is_exception=node.is_exception,
+        has_embedding=whole_count > 0 and llm_count > 0,
+        embedding_chunk_count=llm_count,
+        created_at=node.created_at,
+    )
+
+
+def serialize_chunk_graph_node(
+    emb: NodeEmbedding,
+    parent: Node,
+    counts: tuple[int, int],
+) -> GraphNodeOut:
+    """Serialize an LLM-extracted chunk node for chunk-level graph / edge detail views."""
+    whole_count, llm_count = counts
+    chunk_text = emb.chunk_text or ""
+    return GraphNodeOut(
+        id=f"chunk:{emb.id}",
+        note_id=parent.id,
+        chunk_id=int(emb.id),
+        start_line=emb.start_line,
+        end_line=emb.end_line,
+        parent_title=parent.title or build_text_label(None, parent.content),
+        type="chunk",
+        title=None,
+        label=build_text_label(None, chunk_text),
+        content=chunk_text,
+        occurred_at=parent.occurred_at,
+        occurred_precision=parent.occurred_precision,  # type: ignore[arg-type]
+        impact=parent.impact,
+        is_exception=parent.is_exception,
+        has_embedding=whole_count > 0 and llm_count > 0,
+        embedding_chunk_count=llm_count,
+        created_at=parent.created_at,
+    )
 
 
 def serialize_edges(

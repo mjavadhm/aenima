@@ -22,7 +22,12 @@ from app.schemas import (
     SyncEmbeddingsOut,
 )
 from app.services.discovery import discover_all_modes
-from app.services.edge_presenter import serialize_edges
+from app.services.edge_presenter import (
+    build_text_label,
+    serialize_chunk_graph_node,
+    serialize_edges,
+    serialize_note_graph_node,
+)
 from app.services.embeddings import embed_and_store_node
 from app.services.graph_filters import apply_graph_filters
 
@@ -42,24 +47,8 @@ class ChunkGraphItem:
     is_exception: bool
 
 
-def _build_text_label(title: str | None, content: str) -> str:
-    """Build a concise graph label from optional title or leading words of text."""
-    if title:
-        clean = " ".join(title.split())
-        return clean if len(clean) <= 42 else f"{clean[:39].rstrip()}…"
-
-    first_line = next((line.strip() for line in content.splitlines() if line.strip()), "")
-    words = first_line.split()
-    preview = " ".join(words[:6])
-    if len(preview) > 40:
-        return f"{preview[:37].rstrip()}…"
-    if len(words) > 6 or len(content.strip()) > len(preview):
-        return f"{preview}…"
-    return preview or "بدون عنوان"
-
-
 def _build_node_label(node: Node) -> str:
-    return _build_text_label(node.title, node.content)
+    return build_text_label(node.title, node.content)
 
 
 @router.get("/api/graph", response_model=GraphResponse)
@@ -184,51 +173,14 @@ def get_graph(
             assert isinstance(item, ChunkGraphItem)
             emb = item.embedding
             parent = item.parent
-            whole_count, llm_count = kind_counts.get(parent.id, (0, 0))
-            chunk_text = emb.chunk_text or ""
             graph_nodes.append(
-                GraphNodeOut(
-                    id=item.graph_key,
-                    note_id=parent.id,
-                    chunk_id=int(emb.id),
-                    start_line=emb.start_line,
-                    end_line=emb.end_line,
-                    parent_title=parent.title or _build_node_label(parent),
-                    type="chunk",
-                    title=None,
-                    label=_build_text_label(None, chunk_text),
-                    content=chunk_text,
-                    occurred_at=parent.occurred_at,
-                    occurred_precision=parent.occurred_precision,  # type: ignore[arg-type]
-                    impact=parent.impact,
-                    is_exception=parent.is_exception,
-                    has_embedding=whole_count > 0 and llm_count > 0,
-                    embedding_chunk_count=llm_count,
-                    created_at=parent.created_at,
-                )
+                serialize_chunk_graph_node(emb, parent, kind_counts.get(parent.id, (0, 0)))
             )
     else:
         for node in filtered_items:
             assert isinstance(node, Node)
-            whole_count, llm_count = kind_counts.get(node.id, (0, 0))
             graph_nodes.append(
-                GraphNodeOut(
-                    id=str(node.id),
-                    note_id=node.id,
-                    chunk_id=None,
-                    parent_title=None,
-                    type=node.type,
-                    title=node.title,
-                    label=_build_node_label(node),
-                    content=node.content,
-                    occurred_at=node.occurred_at,
-                    occurred_precision=node.occurred_precision,  # type: ignore[arg-type]
-                    impact=node.impact,
-                    is_exception=node.is_exception,
-                    has_embedding=whole_count > 0 and llm_count > 0,
-                    embedding_chunk_count=llm_count,
-                    created_at=node.created_at,
-                )
+                serialize_note_graph_node(node, kind_counts.get(node.id, (0, 0)))
             )
 
     serialized_edges = serialize_edges(db, list(filtered_edges), graph_view=effective_view)

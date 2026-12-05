@@ -299,6 +299,14 @@ class GraphResponse(BaseModel):
     meta: GraphMetaOut
 
 
+class EdgeDetailOut(BaseModel):
+    """Single edge payload with both endpoint graph nodes (note or chunk level)."""
+
+    edge: EdgeSummaryOut
+    source_node: GraphNodeOut
+    target_node: GraphNodeOut
+
+
 class SyncEmbeddingsOut(BaseModel):
     """Result summary for backfilling missing note embeddings."""
 

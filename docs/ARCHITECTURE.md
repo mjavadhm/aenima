@@ -282,6 +282,7 @@ INSERT INTO dimensions (name, color, sort_order) VALUES
 | | `PATCH /api/notes/{id}` | ویرایش متن یا متادیتا (و بازساخت بردار در صورت تغییر متن) |
 | | `DELETE /api/notes/{id}` | حذف یادداشت و یال‌ها/بردارهای وابسته |
 | **گراف و یال‌ها (`Graph & Edges`)** | `GET /api/graph` | دریافت نودها و یال‌ها بر اساس حساسیت، ابعاد، مفاهیم، زمان و Focus Mode |
+| | `GET /api/edges/{id}` | دریافت جزئیات یک یال به همراه گره‌های دو سر آن (برای تب مستقل) |
 | | `POST /api/edges` | ایجاد یال دستی (`manual`) بین دو نود |
 | | `PATCH /api/edges/{id}` | تأیید/نام‌گذاری (`accepted`)، ویرایش یا رد (`rejected`) یک یال |
 | | `DELETE /api/edges/{id}` | حذف یک یال |

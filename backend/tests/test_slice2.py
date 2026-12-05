@@ -5,7 +5,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.db.base import get_db
-from app.db.models import Concept, Dimension, Edge, Node
+from app.db.models import Concept, Dimension, Edge, Node, NodeEmbedding
 from app.main import app
 
 
@@ -315,5 +315,107 @@ def test_create_dimension_conflict_and_success() -> None:
         assert created.status_code == 201
         assert created.json()["name"] == "فلسفی"
         assert created.json()["sort_order"] == 6
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_get_edge_detail_supports_note_and_chunk_edges_and_404() -> None:
+    now = datetime.now(timezone.utc)
+    n1 = _make_node("متن اول", "عنوان اول")
+    n2 = _make_node("متن دوم", "عنوان دوم")
+    chunk_edge_id = uuid4()
+    note_edge_id = uuid4()
+
+    note_edge = Edge(
+        id=note_edge_id,
+        source_id=n1.id,
+        target_id=n2.id,
+        origin="ai_suggested",
+        status="suggested",
+        discovery_mode="whole_on_axes",
+        similarity=0.81,
+        created_at=now,
+        updated_at=now,
+    )
+    chunk_edge = Edge(
+        id=chunk_edge_id,
+        source_id=n1.id,
+        target_id=n2.id,
+        source_chunk_id=11,
+        target_chunk_id=22,
+        origin="ai_suggested",
+        status="suggested",
+        discovery_mode="chunk_to_chunk",
+        similarity=0.79,
+        created_at=now,
+        updated_at=now,
+    )
+    c1 = NodeEmbedding(
+        id=11,
+        node_id=n1.id,
+        model="gemini-embedding-2",
+        kind="llm_chunk",
+        chunk_index=0,
+        start_line=0,
+        end_line=1,
+        chunk_text="تکه اول",
+        dimensions=3,
+        vector=[1.0, 0.0, 0.0],
+        created_at=now,
+    )
+    c2 = NodeEmbedding(
+        id=22,
+        node_id=n2.id,
+        model="gemini-embedding-2",
+        kind="llm_chunk",
+        chunk_index=0,
+        start_line=2,
+        end_line=3,
+        chunk_text="تکه دوم",
+        dimensions=3,
+        vector=[0.0, 1.0, 0.0],
+        created_at=now,
+    )
+
+    mock_db = MagicMock()
+    mock_db.get.side_effect = lambda cls, ident: (
+        note_edge
+        if cls is Edge and ident == note_edge_id
+        else chunk_edge
+        if cls is Edge and ident == chunk_edge_id
+        else n1
+        if cls is Node and ident == n1.id
+        else n2
+        if cls is Node and ident == n2.id
+        else c1
+        if cls is NodeEmbedding and ident == 11
+        else c2
+        if cls is NodeEmbedding and ident == 22
+        else None
+    )
+    mock_db.execute.return_value.all.return_value = [("whole", 1), ("llm_chunk", 1)]
+
+    app.dependency_overrides[get_db] = lambda: mock_db
+    try:
+        client = TestClient(app)
+
+        note_resp = client.get(f"/api/edges/{note_edge_id}")
+        assert note_resp.status_code == 200
+        note_body = note_resp.json()
+        assert note_body["edge"]["id"] == str(note_edge_id)
+        assert note_body["source_node"]["id"] == str(n1.id)
+        assert note_body["target_node"]["id"] == str(n2.id)
+
+        chunk_resp = client.get(f"/api/edges/{chunk_edge_id}")
+        assert chunk_resp.status_code == 200
+        chunk_body = chunk_resp.json()
+        assert chunk_body["edge"]["graph_source_id"] == "chunk:11"
+        assert chunk_body["edge"]["graph_target_id"] == "chunk:22"
+        assert chunk_body["source_node"]["id"] == "chunk:11"
+        assert chunk_body["source_node"]["content"] == "تکه اول"
+        assert chunk_body["target_node"]["content"] == "تکه دوم"
+
+        missing_resp = client.get(f"/api/edges/{uuid4()}")
+        assert missing_resp.status_code == 404
     finally:
         app.dependency_overrides.clear()

@@ -3,16 +3,58 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.base import get_db
 from app.db.models import Edge, Node, NodeEmbedding
-from app.schemas import EdgeCreate, EdgeSummaryOut, EdgeUpdate
+from app.routers.notes import get_node_kind_counts
+from app.schemas import EdgeCreate, EdgeDetailOut, EdgeSummaryOut, EdgeUpdate
 from app.services.edge_presenter import (
     resolve_concept_id,
     resolve_dimension_id,
+    serialize_chunk_graph_node,
     serialize_edges,
+    serialize_note_graph_node,
 )
 
 router = APIRouter(prefix="/api/edges", tags=["edges"])
+
+
+@router.get("/{edge_id}", response_model=EdgeDetailOut)
+def get_edge(edge_id: UUID, db: Session = Depends(get_db)) -> EdgeDetailOut:
+    """Return an edge together with both endpoint graph nodes (note or chunk level)."""
+    edge = db.get(Edge, edge_id)
+    if edge is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Edge not found.")
+
+    source = db.get(Node, edge.source_id)
+    target = db.get(Node, edge.target_id)
+    if source is None or target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connected note not found.")
+
+    settings = get_settings()
+    src_counts = get_node_kind_counts(db, source.id, settings.gemini_embedding_model)
+    dst_counts = get_node_kind_counts(db, target.id, settings.gemini_embedding_model)
+
+    is_chunk_edge = (
+        edge.discovery_mode == "chunk_to_chunk"
+        and edge.source_chunk_id is not None
+        and edge.target_chunk_id is not None
+    )
+    if is_chunk_edge:
+        src_chunk = db.get(NodeEmbedding, edge.source_chunk_id)
+        dst_chunk = db.get(NodeEmbedding, edge.target_chunk_id)
+        if src_chunk is not None and dst_chunk is not None:
+            return EdgeDetailOut(
+                edge=serialize_edges(db, [edge], graph_view="chunks")[0],
+                source_node=serialize_chunk_graph_node(src_chunk, source, src_counts),
+                target_node=serialize_chunk_graph_node(dst_chunk, target, dst_counts),
+            )
+
+    return EdgeDetailOut(
+        edge=serialize_edges(db, [edge], graph_view="notes")[0],
+        source_node=serialize_note_graph_node(source, src_counts),
+        target_node=serialize_note_graph_node(target, dst_counts),
+    )
 
 
 @router.post("", response_model=EdgeSummaryOut, status_code=status.HTTP_201_CREATED)
