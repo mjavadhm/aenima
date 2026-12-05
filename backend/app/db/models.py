@@ -38,6 +38,12 @@ class Node(Base):
         Index("idx_nodes_type", "type"),
         Index("idx_nodes_occurred_at", text("occurred_at DESC")),
         Index(
+            "idx_nodes_title_trgm",
+            "title",
+            postgresql_using="gin",
+            postgresql_ops={"title": "gin_trgm_ops"},
+        ),
+        Index(
             "idx_nodes_content_trgm",
             "content",
             postgresql_using="gin",
