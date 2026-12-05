@@ -7,6 +7,7 @@ import type {
   GraphEdge,
   GraphFilterState,
   GraphResponse,
+  GraphViewMode,
   HealthResponse,
   NoteDetailItem,
   NoteItem,
@@ -83,11 +84,13 @@ export function deleteNote(noteId: string): Promise<void> {
 
 export function fetchGraph(
   minSimilarity = 0.72,
-  discoveryMode: DiscoveryMode = "chunk_on_axes",
+  viewMode: GraphViewMode = "notes",
+  discoveryMode: DiscoveryMode = "whole_on_axes",
   filters?: Partial<GraphFilterState>
 ): Promise<GraphResponse> {
   const params = new URLSearchParams({
     min_similarity: minSimilarity.toFixed(2),
+    view_mode: viewMode,
     discovery_mode: discoveryMode,
     status: filters?.status ?? "all",
   });

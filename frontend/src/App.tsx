@@ -21,6 +21,7 @@ import type {
   GraphFilterState,
   GraphNode,
   GraphResponse,
+  GraphViewMode,
   HealthResponse,
   NoteItem,
 } from "./types";
@@ -33,6 +34,7 @@ function noteToGraphNode(note: NoteItem): GraphNode {
   const fallbackLabel = firstLine.length > 36 ? `${firstLine.slice(0, 35)}…` : firstLine || "بدون عنوان";
   return {
     id: note.id,
+    note_id: note.id,
     type: note.type,
     title: note.title,
     label: note.title || fallbackLabel,
@@ -70,8 +72,10 @@ export function App() {
     edges: [],
     meta: { total_nodes: 0, embedded_nodes: 0, missing_embeddings: 0 },
   });
-  const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("chunk_on_axes");
-  const [minSimilarity, setMinSimilarity] = useState(0.78);
+  const [viewMode, setViewMode] = useState<GraphViewMode>("notes");
+  const [notesDiscoveryMode, setNotesDiscoveryMode] = useState<"whole" | "whole_on_axes">("whole_on_axes");
+  const [minSimilarity, setMinSimilarity] = useState(0.75);
+  const discoveryMode: DiscoveryMode = viewMode === "chunks" ? "chunk_to_chunk" : notesDiscoveryMode;
   const [filters, setFilters] = useState<GraphFilterState>(DEFAULT_FILTERS);
   const [dimManagerOpen, setDimManagerOpen] = useState(false);
   const [deskTab, setDeskTab] = useState<DeskTab>("write");
@@ -88,7 +92,7 @@ export function App() {
       const [healthData, notesData, graphData, dimsData, conceptsData] = await Promise.all([
         fetchHealth(),
         fetchNotes(false),
-        fetchGraph(0.72, discoveryMode, filters),
+        fetchGraph(0.72, viewMode, discoveryMode, filters),
         fetchDimensions(),
         fetchConcepts(),
       ]);
@@ -111,7 +115,7 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, [discoveryMode, filters]);
+  }, [viewMode, discoveryMode, filters]);
 
   useEffect(() => {
     void loadWorkspace();
@@ -152,9 +156,18 @@ export function App() {
   );
 
   const handleChangeDiscoveryMode = useCallback((mode: DiscoveryMode) => {
-    setDiscoveryMode(mode);
+    if (mode === "chunk_to_chunk") return;
+    setNotesDiscoveryMode(mode);
     setSelectedEdgeId(null);
-    setMinSimilarity(mode === "chunk_on_axes" ? 0.78 : 0.75);
+    setMinSimilarity(0.75);
+  }, []);
+
+  const handleChangeViewMode = useCallback((nextView: GraphViewMode) => {
+    setViewMode(nextView);
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setFilters((prev) => ({ ...prev, focusNodeId: null, focusDepth: 1 }));
+    setMinSimilarity(nextView === "chunks" ? 0.74 : 0.75);
   }, []);
 
   const selectedNode = selectedNodeId ? nodeMap.get(selectedNodeId) ?? null : null;
@@ -254,7 +267,7 @@ export function App() {
     <InspectorPanel
       selectedNode={selectedNode}
       selectedEdge={selectedEdge}
-      allNodes={archiveNodes}
+      allNodes={viewMode === "chunks" ? graph.nodes : archiveNodes}
       nodeMap={nodeMap}
       edges={visibleEdges}
       dimensions={dimensions}
@@ -393,6 +406,8 @@ export function App() {
             nodes={graph.nodes}
             edges={graph.edges}
             totalArchiveNodes={graph.meta.total_nodes}
+            viewMode={viewMode}
+            onChangeViewMode={handleChangeViewMode}
             discoveryMode={discoveryMode}
             onChangeDiscoveryMode={handleChangeDiscoveryMode}
             minSimilarity={minSimilarity}

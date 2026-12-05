@@ -6,6 +6,7 @@ import {
   updateEdge,
   updateNote,
 } from "../lib/api";
+import { edgeSourceKey, edgeTargetKey } from "../lib/graphPhysics";
 import { formatJalali, toPersianDigits } from "../lib/jalali";
 import type { ConceptItem, DimensionItem, GraphEdge, GraphNode } from "../types";
 import { EdgeAnnotationFields } from "./EdgeAnnotationFields";
@@ -111,8 +112,8 @@ export function InspectorPanel({
   }, [selectedNode]);
 
   if (selectedEdge) {
-    const sourceNode = nodeMap.get(selectedEdge.source_id);
-    const targetNode = nodeMap.get(selectedEdge.target_id);
+    const sourceNode = nodeMap.get(edgeSourceKey(selectedEdge));
+    const targetNode = nodeMap.get(edgeTargetKey(selectedEdge));
     const closeness =
       selectedEdge.similarity !== null
         ? toPersianDigits(Math.round(selectedEdge.similarity * 100))
@@ -164,12 +165,12 @@ export function InspectorPanel({
     const modeSubtitle =
       selectedEdge.origin === "manual"
         ? "ایجادشده به‌صورت دستی"
-        : selectedEdge.discovery_mode === "chunk_on_axes"
-          ? `چانک × محور${closeness !== null ? ` (${closeness}٪)` : ""}`
+        : selectedEdge.discovery_mode === "chunk_to_chunk"
+          ? `چانک به چانک${closeness !== null ? ` (${closeness}٪)` : ""}`
           : selectedEdge.discovery_mode === "whole_on_axes"
-            ? `کل نود × محور${closeness !== null ? ` (${closeness}٪)` : ""}`
+            ? `کل به محور${closeness !== null ? ` (${closeness}٪)` : ""}`
             : closeness !== null
-              ? `شباهت کل نوشته (${closeness}٪)`
+              ? `کل به کل (${closeness}٪)`
               : "پیشنهاد سیستم";
 
     const ev = selectedEdge.evidence ?? {};
@@ -288,19 +289,27 @@ export function InspectorPanel({
 
   if (!selectedNode) return null;
 
+  const isChunkNode = selectedNode.chunk_id != null;
+  const parentNoteUuid = selectedNode.note_id ?? selectedNode.id;
+
   const connectedEdges = edges.filter(
-    (edge) => edge.source_id === selectedNode.id || edge.target_id === selectedNode.id
+    (edge) =>
+      edgeSourceKey(edge) === selectedNode.id || edgeTargetKey(edge) === selectedNode.id
   );
-  const otherNodes = allNodes.filter((node) => node.id !== selectedNode.id);
+  const otherNodes = allNodes.filter((node) => {
+    if (node.id === selectedNode.id) return false;
+    if (isChunkNode && (node.note_id ?? node.id) === parentNoteUuid) return false;
+    return true;
+  });
 
   const handleSaveNodeEdit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!editContent.trim() || savingNode) return;
+    if (!editContent.trim() || savingNode || isChunkNode) return;
     setSavingNode(true);
     setNodeError(null);
     try {
       const occurredPayload = editDateChanged ? selectionToOccurredPayload(editJalali) : {};
-      await updateNote(selectedNode.id, {
+      await updateNote(parentNoteUuid, {
         title: editTitle.trim() || null,
         content: editContent,
         impact: editImpact,
@@ -317,11 +326,11 @@ export function InspectorPanel({
   };
 
   const handleDeleteNode = async () => {
-    if (savingNode) return;
+    if (savingNode || isChunkNode) return;
     setSavingNode(true);
     setNodeError(null);
     try {
-      await deleteNote(selectedNode.id);
+      await deleteNote(parentNoteUuid);
       onClose();
       await onRefresh();
     } catch (err: unknown) {
@@ -334,12 +343,16 @@ export function InspectorPanel({
   const handleCreateManualLink = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!targetNodeId || savingManual) return;
+    const targetNode = nodeMap.get(targetNodeId);
+    if (!targetNode) return;
     setSavingManual(true);
     setNodeError(null);
     try {
       const createdEdge = await createManualEdge({
-        source_id: selectedNode.id,
-        target_id: targetNodeId,
+        source_id: parentNoteUuid,
+        target_id: targetNode.note_id ?? targetNode.id,
+        source_chunk_id: isChunkNode ? selectedNode.chunk_id ?? null : null,
+        target_chunk_id: isChunkNode ? targetNode.chunk_id ?? null : null,
         dimension_id: manualDimId,
         concept_name: manualConceptName.trim() || null,
         intensity: manualIntensity,
@@ -359,8 +372,15 @@ export function InspectorPanel({
     <div className="inspector">
       <div className="inspector-header">
         <div>
-          <h3 className="inspector-title">{selectedNode.title || "متن کامل دل‌نوشته"}</h3>
+          <h3 className="inspector-title">
+            {isChunkNode
+              ? selectedNode.parent_title || "تکهٔ استخراج‌شده"
+              : selectedNode.title || "متن کامل دل‌نوشته"}
+          </h3>
           <p className="inspector-subtitle">
+            {isChunkNode && selectedNode.start_line !== null && selectedNode.start_line !== undefined
+              ? `خط ${toPersianDigits(selectedNode.start_line + 1)} تا ${toPersianDigits((selectedNode.end_line ?? selectedNode.start_line) + 1)} · `
+              : ""}
             {formatJalali(selectedNode.occurred_at, selectedNode.occurred_precision)}
           </p>
         </div>
@@ -374,30 +394,42 @@ export function InspectorPanel({
               {isFocused ? "خروج از تمرکز" : "تمرکز"}
             </button>
           )}
-          {!isEditingNode && (
+          {isChunkNode ? (
             <button
               type="button"
               className="ghost-btn"
-              onClick={() => {
-                setIsEditingNode(true);
-                setConfirmDeleteNode(false);
-                setIsLinkingManual(false);
-              }}
+              onClick={() => onSelectNode(parentNoteUuid)}
             >
-              ویرایش
+              نوشتهٔ مادر
             </button>
-          )}
-          {!confirmDeleteNode && (
-            <button
-              type="button"
-              className="ghost-btn danger-text"
-              onClick={() => {
-                setConfirmDeleteNode(true);
-                setIsEditingNode(false);
-              }}
-            >
-              حذف
-            </button>
+          ) : (
+            <>
+              {!isEditingNode && (
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  onClick={() => {
+                    setIsEditingNode(true);
+                    setConfirmDeleteNode(false);
+                    setIsLinkingManual(false);
+                  }}
+                >
+                  ویرایش
+                </button>
+              )}
+              {!confirmDeleteNode && (
+                <button
+                  type="button"
+                  className="ghost-btn danger-text"
+                  onClick={() => {
+                    setConfirmDeleteNode(true);
+                    setIsEditingNode(false);
+                  }}
+                >
+                  حذف
+                </button>
+              )}
+            </>
           )}
           <button type="button" className="ghost-btn" onClick={onClose}>
             بستن
@@ -610,8 +642,9 @@ export function InspectorPanel({
         ) : (
           <ul className="connection-list">
             {connectedEdges.map((edge) => {
-              const otherId =
-                edge.source_id === selectedNode.id ? edge.target_id : edge.source_id;
+              const sKey = edgeSourceKey(edge);
+              const tKey = edgeTargetKey(edge);
+              const otherId = sKey === selectedNode.id ? tKey : sKey;
               const otherNode = nodeMap.get(otherId);
               const pct =
                 edge.similarity !== null

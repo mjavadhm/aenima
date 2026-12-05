@@ -668,9 +668,44 @@ body,
   z-index: 15;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 0.5rem;
   pointer-events: none;
+}
+
+.graph-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.view-switch-floating {
+  pointer-events: auto;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--ink-line);
+  background-color: rgba(12, 12, 16, 0.88);
+  backdrop-filter: blur(12px);
+}
+
+.view-switch-btn {
+  appearance: none;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ash);
+  font-family: var(--font-fa);
+  font-size: 0.76rem;
+  font-weight: 500;
+  padding: 0.28rem 0.72rem;
+  cursor: pointer;
+}
+
+.view-switch-btn.is-active {
+  background-color: var(--neon-soft);
+  color: var(--bone);
 }
 
 .graph-brand-minimal {
@@ -829,6 +864,12 @@ body,
 .mode-switch-full {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
+  width: 100%;
+}
+
+.mode-switch-two {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
   width: 100%;
 }
 

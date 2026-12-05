@@ -1,7 +1,8 @@
 export type OccurredPrecision = "exact" | "day" | "month" | "year";
 export type EdgeOrigin = "ai_suggested" | "manual";
 export type EdgeStatus = "suggested" | "accepted" | "rejected";
-export type DiscoveryMode = "whole" | "whole_on_axes" | "chunk_on_axes";
+export type GraphViewMode = "notes" | "chunks";
+export type DiscoveryMode = "whole" | "whole_on_axes" | "chunk_to_chunk";
 export type GraphStatusFilter = "all" | "accepted" | "suggested";
 export type GraphFilterLogic = "or" | "and";
 
@@ -81,6 +82,11 @@ export interface ConceptItem {
 
 export interface GraphNode {
   id: string;
+  note_id?: string | null;
+  chunk_id?: number | null;
+  start_line?: number | null;
+  end_line?: number | null;
+  parent_title?: string | null;
   type: string;
   title: string | null;
   label: string;
@@ -114,6 +120,10 @@ export interface GraphEdge {
   id: string;
   source_id: string;
   target_id: string;
+  source_chunk_id?: number | null;
+  target_chunk_id?: number | null;
+  graph_source_id?: string | null;
+  graph_target_id?: string | null;
   origin: EdgeOrigin;
   status: EdgeStatus;
   discovery_mode: DiscoveryMode | null;
@@ -138,6 +148,8 @@ export interface NoteDetailItem extends NoteItem {
 export interface CreateEdgePayload {
   source_id: string;
   target_id: string;
+  source_chunk_id?: number | null;
+  target_chunk_id?: number | null;
   dimension_id?: number | null;
   concept_id?: string | null;
   concept_name?: string | null;

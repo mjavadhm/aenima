@@ -56,6 +56,14 @@ function hashPhase(id: string): number {
   return acc / 1000;
 }
 
+export function edgeSourceKey(edge: GraphEdge): string {
+  return edge.graph_source_id ?? edge.source_id;
+}
+
+export function edgeTargetKey(edge: GraphEdge): string {
+  return edge.graph_target_id ?? edge.target_id;
+}
+
 export function computeNodeRadius(impact: number | null, degree: number): number {
   const impactBoost = impact ? impact * 0.36 : 0.4;
   const degreeBoost = Math.min(degree, 8) * 0.42;
@@ -72,7 +80,7 @@ function assignNodeHues(nodes: GraphNode[], edges: GraphEdge[]): Map<string, str
   const dimColorCounts = new Map<string, Map<string, number>>();
   for (const edge of edges) {
     if (edge.status === "accepted" && edge.dimension_color) {
-      for (const nid of [edge.source_id, edge.target_id]) {
+      for (const nid of [edgeSourceKey(edge), edgeTargetKey(edge)]) {
         const counts = dimColorCounts.get(nid) ?? new Map<string, number>();
         counts.set(edge.dimension_color, (counts.get(edge.dimension_color) ?? 0) + 1);
         dimColorCounts.set(nid, counts);
@@ -103,14 +111,16 @@ function assignNodeHues(nodes: GraphNode[], edges: GraphEdge[]): Map<string, str
   if (nodes.length > 12) {
     const adj = new Map<string, Array<{ id: string; w: number }>>();
     for (const edge of edges) {
+      const srcKey = edgeSourceKey(edge);
+      const dstKey = edgeTargetKey(edge);
       const w = edge.status === "accepted" ? 1.5 : edge.similarity ?? 0.75;
-      const listA = adj.get(edge.source_id) ?? [];
-      listA.push({ id: edge.target_id, w });
-      adj.set(edge.source_id, listA);
+      const listA = adj.get(srcKey) ?? [];
+      listA.push({ id: dstKey, w });
+      adj.set(srcKey, listA);
 
-      const listB = adj.get(edge.target_id) ?? [];
-      listB.push({ id: edge.source_id, w });
-      adj.set(edge.target_id, listB);
+      const listB = adj.get(dstKey) ?? [];
+      listB.push({ id: srcKey, w });
+      adj.set(dstKey, listB);
     }
 
     for (let iter = 0; iter < 3; iter += 1) {
@@ -149,8 +159,10 @@ export function buildSimNodes(
 ): SimNode[] {
   const degreeMap = new Map<string, number>();
   for (const edge of edges) {
-    degreeMap.set(edge.source_id, (degreeMap.get(edge.source_id) ?? 0) + 1);
-    degreeMap.set(edge.target_id, (degreeMap.get(edge.target_id) ?? 0) + 1);
+    const srcKey = edgeSourceKey(edge);
+    const dstKey = edgeTargetKey(edge);
+    degreeMap.set(srcKey, (degreeMap.get(srcKey) ?? 0) + 1);
+    degreeMap.set(dstKey, (degreeMap.get(dstKey) ?? 0) + 1);
   }
 
   const nodeHues = assignNodeHues(nodes, edges);
@@ -236,8 +248,8 @@ export function stepForceSimulation(
 
     // Spring attraction along active edges
     for (const edge of edges) {
-      const src = nodeById.get(edge.source_id);
-      const dst = nodeById.get(edge.target_id);
+      const src = nodeById.get(edgeSourceKey(edge));
+      const dst = nodeById.get(edgeTargetKey(edge));
       if (!src || !dst || src === dst) continue;
 
       const dx = dst.x - src.x;
@@ -281,10 +293,9 @@ export function computeParallelEdgeGeometries(
 ): EdgeCurveGeometry[] {
   const pairGroups = new Map<string, GraphEdge[]>();
   for (const edge of edges) {
-    const key =
-      edge.source_id < edge.target_id
-        ? `${edge.source_id}:${edge.target_id}`
-        : `${edge.target_id}:${edge.source_id}`;
+    const sKey = edgeSourceKey(edge);
+    const tKey = edgeTargetKey(edge);
+    const key = sKey < tKey ? `${sKey}:${tKey}` : `${tKey}:${sKey}`;
     const list = pairGroups.get(key) ?? [];
     list.push(edge);
     pairGroups.set(key, list);
@@ -294,8 +305,10 @@ export function computeParallelEdgeGeometries(
   for (const group of pairGroups.values()) {
     const total = group.length;
     group.forEach((edge, idx) => {
-      const src = nodeCoords.get(edge.source_id);
-      const dst = nodeCoords.get(edge.target_id);
+      const sKey = edgeSourceKey(edge);
+      const tKey = edgeTargetKey(edge);
+      const src = nodeCoords.get(sKey);
+      const dst = nodeCoords.get(tKey);
       if (!src || !dst) return;
 
       const sx = src.x;
@@ -307,7 +320,7 @@ export function computeParallelEdgeGeometries(
       const len = Math.max(1, Math.hypot(dx, dy));
 
       // Canonical perpendicular orientation for smooth organic Gephi-like sweeping arcs
-      const canonFlip = edge.source_id < edge.target_id ? 1 : -1;
+      const canonFlip = sKey < tKey ? 1 : -1;
       const nx = (-dy / len) * canonFlip;
       const ny = (dx / len) * canonFlip;
 
@@ -323,8 +336,8 @@ export function computeParallelEdgeGeometries(
       const midX = 0.25 * sx + 0.5 * cx + 0.25 * tx;
       const midY = 0.25 * sy + 0.5 * cy + 0.25 * ty;
 
-      const sourceHue = nodeHues?.get(edge.source_id) ?? CONSTELLATION_PALETTE[0];
-      const targetHue = nodeHues?.get(edge.target_id) ?? CONSTELLATION_PALETTE[2];
+      const sourceHue = nodeHues?.get(sKey) ?? CONSTELLATION_PALETTE[0];
+      const targetHue = nodeHues?.get(tKey) ?? CONSTELLATION_PALETTE[2];
 
       result.push({
         edge,

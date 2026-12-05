@@ -6,6 +6,8 @@ import {
   buildSimNodes,
   computeFitTransform,
   computeParallelEdgeGeometries,
+  edgeSourceKey,
+  edgeTargetKey,
   hitTestEdge,
   hitTestNode,
   stepForceSimulation,
@@ -19,6 +21,7 @@ import type {
   GraphEdge,
   GraphFilterState,
   GraphNode,
+  GraphViewMode,
 } from "../types";
 import { GraphLensBar, countActiveLenses } from "./GraphLensBar";
 
@@ -26,6 +29,8 @@ interface MindGraphProps {
   nodes: GraphNode[];
   edges: GraphEdge[];
   totalArchiveNodes: number;
+  viewMode: GraphViewMode;
+  onChangeViewMode: (mode: GraphViewMode) => void;
   discoveryMode: DiscoveryMode;
   onChangeDiscoveryMode: (mode: DiscoveryMode) => void;
   minSimilarity: number;
@@ -44,9 +49,8 @@ interface MindGraphProps {
   onStartWriting?: () => void;
 }
 
-const DISCOVERY_MODES: Array<{ value: DiscoveryMode; label: string }> = [
-  { value: "chunk_on_axes", label: "چانک × محور" },
-  { value: "whole_on_axes", label: "کل نود × محور" },
+const NOTES_DISCOVERY_MODES: Array<{ value: DiscoveryMode; label: string }> = [
+  { value: "whole_on_axes", label: "کل به محور" },
   { value: "whole", label: "کل به کل" },
 ];
 
@@ -66,6 +70,8 @@ export function MindGraph({
   nodes,
   edges,
   totalArchiveNodes,
+  viewMode,
+  onChangeViewMode,
   discoveryMode,
   onChangeDiscoveryMode,
   minSimilarity,
@@ -127,7 +133,9 @@ export function MindGraph({
   const activeLensCount = countActiveLenses(filters);
   const hasActiveLenses = activeLensCount > 0 || Boolean(filters.focusNodeId);
   const activeModeLabel =
-    DISCOVERY_MODES.find((item) => item.value === discoveryMode)?.label ?? "چانک × محور";
+    viewMode === "chunks"
+      ? "چانک به چانک"
+      : NOTES_DISCOVERY_MODES.find((item) => item.value === discoveryMode)?.label ?? "کل به محور";
 
   const drawGraph = useCallback(() => {
     const canvas = canvasRef.current;
@@ -174,16 +182,18 @@ export function MindGraph({
       const target = geoms.find((g) => g.edge.id === selEdgeId);
       if (target) {
         litEdges.add(target.edge.id);
-        litNodes.add(target.edge.source_id);
-        litNodes.add(target.edge.target_id);
+        litNodes.add(edgeSourceKey(target.edge));
+        litNodes.add(edgeTargetKey(target.edge));
       }
     } else if (selNodeId) {
       litNodes.add(selNodeId);
       for (const g of geoms) {
-        if (g.edge.source_id === selNodeId || g.edge.target_id === selNodeId) {
+        const sKey = edgeSourceKey(g.edge);
+        const tKey = edgeTargetKey(g.edge);
+        if (sKey === selNodeId || tKey === selNodeId) {
           litEdges.add(g.edge.id);
-          litNodes.add(g.edge.source_id);
-          litNodes.add(g.edge.target_id);
+          litNodes.add(sKey);
+          litNodes.add(tKey);
         }
       }
     }
@@ -693,15 +703,33 @@ export function MindGraph({
   return (
     <section className="graph-stage" aria-label="بوم گراف ذهن">
       <div className="graph-floating-top">
-        <div className="graph-brand-minimal">
-          <span className="graph-brand-name">Ænima</span>
-          {totalArchiveNodes > 0 && (
-            <span className="graph-brand-meta">
-              {nodes.length === 1
-                ? "۱ نوشته"
-                : `${toPersianDigits(nodes.length)} گره · ${toPersianDigits(acceptedCount + suggestedCount)} خط`}
-            </span>
-          )}
+        <div className="graph-top-row">
+          <div className="graph-brand-minimal">
+            <span className="graph-brand-name">Ænima</span>
+            {totalArchiveNodes > 0 && (
+              <span className="graph-brand-meta">
+                {toPersianDigits(nodes.length)} {viewMode === "chunks" ? "تکه" : "نوشته"} ·{" "}
+                {toPersianDigits(acceptedCount + suggestedCount)} خط
+              </span>
+            )}
+          </div>
+
+          <div className="view-switch-floating" role="group" aria-label="نمای گره‌های گراف">
+            <button
+              type="button"
+              className={`view-switch-btn ${viewMode === "notes" ? "is-active" : ""}`}
+              onClick={() => onChangeViewMode("notes")}
+            >
+              نوشته‌ها
+            </button>
+            <button
+              type="button"
+              className={`view-switch-btn ${viewMode === "chunks" ? "is-active" : ""}`}
+              onClick={() => onChangeViewMode("chunks")}
+            >
+              تکه‌ها
+            </button>
+          </div>
         </div>
 
         {filters.focusNodeId && (
@@ -826,7 +854,8 @@ export function MindGraph({
               <div>
                 <h3 className="controls-sheet-title">تنظیمات و لنزهای گراف</h3>
                 <p className="controls-sheet-meta">
-                  {toPersianDigits(nodes.length)} نوشته · {toPersianDigits(acceptedCount)} خط معنادار ·{" "}
+                  {toPersianDigits(nodes.length)} {viewMode === "chunks" ? "تکه" : "نوشته"} ·{" "}
+                  {toPersianDigits(acceptedCount)} خط معنادار ·{" "}
                   {toPersianDigits(suggestedCount)} خط خام
                 </p>
               </div>
@@ -843,21 +872,30 @@ export function MindGraph({
             </div>
 
             <div className="controls-sheet-body">
-              <div className="lens-group">
-                <span className="lens-heading">حالت کشف پیوندها</span>
-                <div className="mode-switch mode-switch-full" role="group" aria-label="روش کشف پیوندها">
-                  {DISCOVERY_MODES.map((item) => (
-                    <button
-                      key={item.value}
-                      type="button"
-                      className={`mode-btn ${discoveryMode === item.value ? "is-active" : ""}`}
-                      onClick={() => onChangeDiscoveryMode(item.value)}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+              {viewMode === "notes" ? (
+                <div className="lens-group">
+                  <span className="lens-heading">حالت کشف پیوندها</span>
+                  <div className="mode-switch mode-switch-two" role="group" aria-label="روش کشف پیوندها">
+                    {NOTES_DISCOVERY_MODES.map((item) => (
+                      <button
+                        key={item.value}
+                        type="button"
+                        className={`mode-btn ${discoveryMode === item.value ? "is-active" : ""}`}
+                        onClick={() => onChangeDiscoveryMode(item.value)}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="lens-group">
+                  <span className="lens-heading">حالت نمای تکه‌ها</span>
+                  <p className="lens-muted-copy">
+                    هر تکه یک گره است و خطوط بر پایهٔ شباهت معنایی «چانک به چانک» کشیده می‌شوند.
+                  </p>
+                </div>
+              )}
 
               <div className="lens-group">
                 <div className="lens-heading-row">
