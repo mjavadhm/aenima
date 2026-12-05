@@ -3,16 +3,12 @@ import { searchNotes } from "../lib/api";
 import { formatJalali, toPersianDigits } from "../lib/jalali";
 import { buildGraphHref, buildNoteHref, buildSearchHref, navigateTo } from "../lib/router";
 import type {
-  ConceptItem,
-  DimensionItem,
   SearchMode,
   SearchResponse,
 } from "../types";
 import { AppLink, NewTabIcon } from "./AppLink";
 
 interface SearchPanelProps {
-  dimensions: DimensionItem[];
-  concepts: ConceptItem[];
   initialQuery: string;
   initialMode: SearchMode;
   initialExceptionOnly: boolean;
@@ -25,8 +21,6 @@ const MODE_OPTIONS: Array<{ value: SearchMode; label: string }> = [
 ];
 
 export function SearchPanel({
-  dimensions,
-  concepts,
   initialQuery,
   initialMode,
   initialExceptionOnly,
@@ -34,8 +28,6 @@ export function SearchPanel({
   const [queryText, setQueryText] = useState(initialQuery);
   const [mode, setMode] = useState<SearchMode>(initialMode);
   const [exceptionOnly, setExceptionOnly] = useState(initialExceptionOnly);
-  const [dimensionId, setDimensionId] = useState<string>("");
-  const [conceptId, setConceptId] = useState<string>("");
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,9 +43,7 @@ export function SearchPanel({
     async (
       q: string,
       searchMode: SearchMode,
-      excOnly: boolean,
-      dimStr: string,
-      conStr: string
+      excOnly: boolean
     ) => {
       const clean = q.trim();
       if (!clean) {
@@ -65,14 +55,10 @@ export function SearchPanel({
       setLoading(true);
       setError(null);
       try {
-        const parsedDim = dimStr ? [Number.parseInt(dimStr, 10)] : [];
-        const parsedConcept = conStr ? [conStr] : [];
         const data = await searchNotes({
           q: clean,
           mode: searchMode,
           exceptionOnly: excOnly,
-          dimensionIds: parsedDim.filter((n) => Number.isFinite(n)),
-          conceptIds: parsedConcept,
           limit: 30,
         });
         setResponse(data);
@@ -88,17 +74,11 @@ export function SearchPanel({
   // Trigger initial/URL search whenever route search params update with a query
   useEffect(() => {
     if (initialQuery.trim()) {
-      void executeSearch(
-        initialQuery,
-        initialMode,
-        initialExceptionOnly,
-        dimensionId,
-        conceptId
-      );
+      void executeSearch(initialQuery, initialMode, initialExceptionOnly);
     } else {
       setResponse(null);
     }
-  }, [initialQuery, initialMode, initialExceptionOnly, dimensionId, conceptId, executeSearch]);
+  }, [initialQuery, initialMode, initialExceptionOnly, executeSearch]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -108,7 +88,7 @@ export function SearchPanel({
       buildSearchHref({ q: clean, mode, exceptionOnly }),
       { replace: true }
     );
-    void executeSearch(clean, mode, exceptionOnly, dimensionId, conceptId);
+    void executeSearch(clean, mode, exceptionOnly);
   };
 
   const handleModeSwitch = (nextMode: SearchMode) => {
@@ -118,7 +98,7 @@ export function SearchPanel({
         buildSearchHref({ q: queryText.trim(), mode: nextMode, exceptionOnly }),
         { replace: true }
       );
-      void executeSearch(queryText.trim(), nextMode, exceptionOnly, dimensionId, conceptId);
+      void executeSearch(queryText.trim(), nextMode, exceptionOnly);
     }
   };
 
@@ -130,6 +110,7 @@ export function SearchPanel({
         buildSearchHref({ q: queryText.trim(), mode, exceptionOnly: next }),
         { replace: true }
       );
+      void executeSearch(queryText.trim(), mode, next);
     }
   };
 
@@ -174,38 +155,6 @@ export function SearchPanel({
           >
             فقط لحظه‌های استثنا
           </button>
-
-          {dimensions.length > 0 && (
-            <select
-              aria-label="فیلتر بُعد"
-              className="select-input compact-select"
-              value={dimensionId}
-              onChange={(e) => setDimensionId(e.target.value)}
-            >
-              <option value="">همهٔ ابعاد</option>
-              {dimensions.map((dim) => (
-                <option key={dim.id} value={String(dim.id)}>
-                  {dim.name}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {concepts.length > 0 && (
-            <select
-              aria-label="فیلتر مفهوم"
-              className="select-input compact-select"
-              value={conceptId}
-              onChange={(e) => setConceptId(e.target.value)}
-            >
-              <option value="">همهٔ مفاهیم</option>
-              {concepts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          )}
         </div>
       </form>
 

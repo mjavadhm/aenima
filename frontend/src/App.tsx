@@ -858,8 +858,6 @@ export function App() {
                     <h2 className="page-heading">جستجوی ترکیبی</h2>
                   </div>
                   <SearchPanel
-                    dimensions={dimensions}
-                    concepts={concepts}
                     initialQuery={route.searchQuery.q}
                     initialMode={route.searchQuery.mode}
                     initialExceptionOnly={route.searchQuery.exceptionOnly}
