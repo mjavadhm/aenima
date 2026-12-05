@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DimensionManagerModal } from "./components/DimensionManagerModal";
+import { DimensionManagerPanel } from "./components/DimensionManagerPanel";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { MindGraph } from "./components/MindGraph";
 import { NoteComposer } from "./components/NoteComposer";
@@ -18,13 +19,33 @@ import type {
   DimensionItem,
   DiscoveryMode,
   GraphFilterState,
+  GraphNode,
   GraphResponse,
   HealthResponse,
   NoteItem,
 } from "./types";
 
-type DeskTab = "write" | "archive";
-type MobileView = "graph" | "desk";
+type DeskTab = "write" | "archive" | "dimensions";
+type MobilePage = "graph" | DeskTab;
+
+function noteToGraphNode(note: NoteItem): GraphNode {
+  const firstLine = note.content.split("\n").find((line) => line.trim())?.trim() ?? "";
+  const fallbackLabel = firstLine.length > 36 ? `${firstLine.slice(0, 35)}…` : firstLine || "بدون عنوان";
+  return {
+    id: note.id,
+    type: note.type,
+    title: note.title,
+    label: note.title || fallbackLabel,
+    content: note.content,
+    occurred_at: note.occurred_at,
+    occurred_precision: note.occurred_precision,
+    impact: note.impact,
+    is_exception: note.is_exception,
+    has_embedding: note.has_embedding,
+    embedding_chunk_count: note.embedding_chunk_count,
+    created_at: note.created_at,
+  };
+}
 
 const DEFAULT_FILTERS: GraphFilterState = {
   status: "all",
@@ -54,7 +75,7 @@ export function App() {
   const [filters, setFilters] = useState<GraphFilterState>(DEFAULT_FILTERS);
   const [dimManagerOpen, setDimManagerOpen] = useState(false);
   const [deskTab, setDeskTab] = useState<DeskTab>("write");
-  const [mobileView, setMobileView] = useState<MobileView>("graph");
+  const [mobilePage, setMobilePage] = useState<MobilePage>("graph");
   const [exceptionOnly, setExceptionOnly] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -106,10 +127,18 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [missingEmbeddings, loadWorkspace]);
 
-  const nodeMap = useMemo(
-    () => new Map(graph.nodes.map((node) => [node.id, node])),
-    [graph.nodes]
-  );
+  const nodeMap = useMemo(() => {
+    const map = new Map<string, GraphNode>();
+    for (const note of notes) {
+      map.set(note.id, noteToGraphNode(note));
+    }
+    for (const node of graph.nodes) {
+      map.set(node.id, node);
+    }
+    return map;
+  }, [notes, graph.nodes]);
+
+  const archiveNodes = useMemo(() => notes.map(noteToGraphNode), [notes]);
 
   const visibleEdges = useMemo(
     () =>
@@ -138,20 +167,16 @@ export function App() {
   const handleSelectNode = useCallback((id: string | null) => {
     setSelectedEdgeId(null);
     setSelectedNodeId(id);
-    if (id) setMobileView("desk");
   }, []);
 
   const handleSelectEdge = useCallback((id: string | null) => {
     setSelectedNodeId(null);
     setSelectedEdgeId(id);
-    if (id) setMobileView("desk");
   }, []);
 
   const handleNoteCreated = useCallback(
     (created: NoteItem) => {
       setNotes((prev) => [created, ...prev]);
-      setSelectedEdgeId(null);
-      setSelectedNodeId(created.id);
       void loadWorkspace();
     },
     [loadWorkspace]
@@ -165,7 +190,9 @@ export function App() {
     setFilters((prev) => {
       const isSame = prev.focusNodeId === nodeId;
       if (!isSame) {
-        setMobileView("graph");
+        setMobilePage("graph");
+        setSelectedNodeId(null);
+        setSelectedEdgeId(null);
       }
       return {
         ...prev,
@@ -174,6 +201,20 @@ export function App() {
       };
     });
   }, []);
+
+  const handleSelectMobilePage = (page: MobilePage) => {
+    setMobilePage(page);
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    if (page !== "graph") {
+      setDeskTab(page);
+    }
+  };
+
+  const handleSelectDeskTab = (tab: DeskTab) => {
+    setDeskTab(tab);
+    setMobilePage(tab);
+  };
 
   const handleResetLenses = useCallback(() => {
     setFilters((prev) => ({
@@ -206,6 +247,28 @@ export function App() {
 
   const isConnected = health?.status === "ok" && health.database === "connected";
   const isInspecting = Boolean(selectedNode || selectedEdge);
+
+  const renderInspector = () => (
+    <InspectorPanel
+      selectedNode={selectedNode}
+      selectedEdge={selectedEdge}
+      allNodes={archiveNodes}
+      nodeMap={nodeMap}
+      edges={visibleEdges}
+      dimensions={dimensions}
+      concepts={concepts}
+      onSelectNode={handleSelectNode}
+      onSelectEdge={handleSelectEdge}
+      onDimensionCreated={handleDimensionCreated}
+      onRefresh={loadWorkspace}
+      isFocused={Boolean(selectedNode && filters.focusNodeId === selectedNode.id)}
+      onToggleFocus={handleToggleFocus}
+      onClose={() => {
+        setSelectedNodeId(null);
+        setSelectedEdgeId(null);
+      }}
+    />
+  );
 
   return (
     <div className="workspace-shell">
@@ -255,48 +318,13 @@ export function App() {
         </div>
       )}
 
-      <nav className="mobile-switcher" aria-label="تغییر نمای موبایل">
-        <button
-          type="button"
-          className={`mobile-tab ${mobileView === "graph" ? "is-active" : ""}`}
-          onClick={() => setMobileView("graph")}
-        >
-          بوم گراف
-        </button>
-        <button
-          type="button"
-          className={`mobile-tab ${mobileView === "desk" ? "is-active" : ""}`}
-          onClick={() => setMobileView("desk")}
-        >
-          نگارش و آرشیو
-        </button>
-      </nav>
-
       <main className="studio-layout">
         <aside
-          className={`desk-pane ${mobileView === "desk" ? "is-mobile-visible" : ""}`}
+          className={`desk-pane ${mobilePage !== "graph" ? "is-mobile-visible" : ""}`}
           aria-label="دفتر نوشته‌ها و بازبینی"
         >
           {isInspecting ? (
-            <InspectorPanel
-              selectedNode={selectedNode}
-              selectedEdge={selectedEdge}
-              allNodes={graph.nodes}
-              nodeMap={nodeMap}
-              edges={visibleEdges}
-              dimensions={dimensions}
-              concepts={concepts}
-              onSelectNode={(id) => handleSelectNode(id)}
-              onSelectEdge={(id) => handleSelectEdge(id)}
-              onDimensionCreated={handleDimensionCreated}
-              onRefresh={loadWorkspace}
-              isFocused={Boolean(selectedNode && filters.focusNodeId === selectedNode.id)}
-              onToggleFocus={handleToggleFocus}
-              onClose={() => {
-                setSelectedNodeId(null);
-                setSelectedEdgeId(null);
-              }}
-            />
+            renderInspector()
           ) : (
             <>
               <div className="desk-tabs" role="tablist">
@@ -305,7 +333,7 @@ export function App() {
                   role="tab"
                   aria-selected={deskTab === "write"}
                   className={`desk-tab ${deskTab === "write" ? "is-active" : ""}`}
-                  onClick={() => setDeskTab("write")}
+                  onClick={() => handleSelectDeskTab("write")}
                 >
                   نگارش
                 </button>
@@ -314,30 +342,62 @@ export function App() {
                   role="tab"
                   aria-selected={deskTab === "archive"}
                   className={`desk-tab ${deskTab === "archive" ? "is-active" : ""}`}
-                  onClick={() => setDeskTab("archive")}
+                  onClick={() => handleSelectDeskTab("archive")}
                 >
                   آرشیو ({toPersianDigits(notes.length)})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={deskTab === "dimensions"}
+                  className={`desk-tab ${deskTab === "dimensions" ? "is-active" : ""}`}
+                  onClick={() => handleSelectDeskTab("dimensions")}
+                >
+                  ابعاد ({toPersianDigits(dimensions.length)})
                 </button>
               </div>
 
               <div className="desk-body">
                 {deskTab === "write" ? (
-                  <NoteComposer onCreated={handleNoteCreated} />
+                  <>
+                    <div className="page-title-row">
+                      <h2 className="page-heading">نگارش دل‌نوشته</h2>
+                    </div>
+                    <NoteComposer onCreated={handleNoteCreated} />
+                  </>
+                ) : deskTab === "archive" ? (
+                  <>
+                    <div className="page-title-row">
+                      <h2 className="page-heading">آرشیو نوشته‌ها</h2>
+                      <span className="page-count-badge">
+                        {toPersianDigits(notes.length)} نوشته
+                      </span>
+                    </div>
+                    <NoteListPanel
+                      notes={notes}
+                      selectedNodeId={selectedNodeId}
+                      exceptionOnly={exceptionOnly}
+                      onToggleExceptionOnly={setExceptionOnly}
+                      onSelectNode={(id) => handleSelectNode(id)}
+                    />
+                  </>
                 ) : (
-                  <NoteListPanel
-                    notes={notes}
-                    selectedNodeId={selectedNodeId}
-                    exceptionOnly={exceptionOnly}
-                    onToggleExceptionOnly={setExceptionOnly}
-                    onSelectNode={(id) => handleSelectNode(id)}
-                  />
+                  <>
+                    <div className="page-title-row">
+                      <h2 className="page-heading">ابعاد ارتباط</h2>
+                      <span className="page-count-badge">
+                        {toPersianDigits(dimensions.length)} بُعد
+                      </span>
+                    </div>
+                    <DimensionManagerPanel dimensions={dimensions} onChanged={loadWorkspace} />
+                  </>
                 )}
               </div>
             </>
           )}
         </aside>
 
-        <div className={`canvas-pane ${mobileView === "graph" ? "is-mobile-visible" : ""}`}>
+        <div className={`canvas-pane ${mobilePage === "graph" ? "is-mobile-visible" : ""}`}>
           <MindGraph
             nodes={graph.nodes}
             edges={graph.edges}
@@ -357,15 +417,76 @@ export function App() {
             selectedEdgeId={selectedEdgeId}
             onSelectNode={handleSelectNode}
             onSelectEdge={handleSelectEdge}
-            onStartWriting={() => {
-              setSelectedNodeId(null);
-              setSelectedEdgeId(null);
-              setDeskTab("write");
-              setMobileView("desk");
-            }}
+            onStartWriting={() => handleSelectMobilePage("write")}
           />
         </div>
       </main>
+
+      {mobilePage === "graph" && isInspecting && (
+        <div
+          className="mobile-inspector-overlay"
+          role="presentation"
+          onClick={() => {
+            setSelectedNodeId(null);
+            setSelectedEdgeId(null);
+          }}
+        >
+          <div className="mobile-inspector-sheet" onClick={(e) => e.stopPropagation()}>
+            {renderInspector()}
+          </div>
+        </div>
+      )}
+
+      <nav className="bottom-nav" aria-label="ناوبری اصلی موبایل">
+        <button
+          type="button"
+          className={`bottom-tab-btn ${mobilePage === "graph" ? "is-active" : ""}`}
+          onClick={() => handleSelectMobilePage("graph")}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="6" cy="7" r="2.5" />
+            <circle cx="18" cy="6" r="2.5" />
+            <circle cx="12" cy="18" r="2.5" />
+            <path d="M8.2 6.8L15.5 6.2M7.3 9.1L10.7 15.8M16.7 8.1L13.3 15.8" />
+          </svg>
+          <span>گراف</span>
+        </button>
+
+        <button
+          type="button"
+          className={`bottom-tab-btn ${mobilePage === "write" ? "is-active" : ""}`}
+          onClick={() => handleSelectMobilePage("write")}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+          </svg>
+          <span>نگارش</span>
+        </button>
+
+        <button
+          type="button"
+          className={`bottom-tab-btn ${mobilePage === "archive" ? "is-active" : ""}`}
+          onClick={() => handleSelectMobilePage("archive")}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h10" />
+          </svg>
+          <span>آرشیو</span>
+        </button>
+
+        <button
+          type="button"
+          className={`bottom-tab-btn ${mobilePage === "dimensions" ? "is-active" : ""}`}
+          onClick={() => handleSelectMobilePage("dimensions")}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="9" cy="9" r="3.5" />
+            <circle cx="15" cy="15" r="3.5" />
+          </svg>
+          <span>ابعاد</span>
+        </button>
+      </nav>
 
       <DimensionManagerModal
         open={dimManagerOpen}
