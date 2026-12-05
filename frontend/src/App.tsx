@@ -247,6 +247,8 @@ export function App() {
 
   const isConnected = health?.status === "ok" && health.database === "connected";
   const isInspecting = Boolean(selectedNode || selectedEdge);
+  const hasSystemNotice =
+    Boolean(error) || (!loading && !isConnected) || missingEmbeddings > 0;
 
   const renderInspector = () => (
     <InspectorPanel
@@ -272,14 +274,23 @@ export function App() {
 
   return (
     <div className="workspace-shell">
-      <header className="topbar">
-        <div className="wordmark">
-          <h1 className="wordmark-title">Ænima</h1>
-          <span className="wordmark-epigraph">Where is my mind?</span>
-        </div>
-
-        <div className="topbar-actions">
-          {missingEmbeddings > 0 && (
+      {hasSystemNotice && (
+        <div className="system-toast" role="status" aria-live="polite">
+          {error ? (
+            <>
+              <span className="system-toast-error">{error}</span>
+              <button type="button" className="ghost-btn" onClick={() => void loadWorkspace()}>
+                تلاش دوباره
+              </button>
+            </>
+          ) : !loading && !isConnected ? (
+            <>
+              <span className="system-toast-error">ارتباط با حافظه برقرار نیست</span>
+              <button type="button" className="ghost-btn" onClick={() => void loadWorkspace()}>
+                تلاش دوباره
+              </button>
+            </>
+          ) : (
             <button
               type="button"
               className="sync-btn"
@@ -291,30 +302,6 @@ export function App() {
                 : `تکمیل ${toPersianDigits(missingEmbeddings)} بردار معلق`}
             </button>
           )}
-
-          <div className="presence" aria-live="polite">
-            <span
-              className={`presence-dot ${loading ? "" : isConnected ? "is-ready" : "is-down"}`}
-            />
-            <span>
-              {loading
-                ? "در حال بررسی"
-                : isConnected
-                  ? missingEmbeddings > 0
-                    ? "در حال پردازش بردار"
-                    : "حافظه بیدار است"
-                  : "حافظه در دسترس نیست"}
-            </span>
-          </div>
-        </div>
-      </header>
-
-      {error && (
-        <div className="global-error" role="alert">
-          <span>{error}</span>
-          <button type="button" className="ghost-btn" onClick={() => void loadWorkspace()}>
-            تلاش دوباره
-          </button>
         </div>
       )}
 
@@ -323,6 +310,10 @@ export function App() {
           className={`desk-pane ${mobilePage !== "graph" ? "is-mobile-visible" : ""}`}
           aria-label="دفتر نوشته‌ها و بازبینی"
         >
+          <div className="desk-brand">
+            <span className="wordmark-title">Ænima</span>
+            <span className="wordmark-epigraph">Where is my mind?</span>
+          </div>
           {isInspecting ? (
             renderInspector()
           ) : (
