@@ -17,11 +17,12 @@ class Settings(BaseSettings):
     gemini_embedding_max_tokens: int = 7800
     gemini_chunking_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: float = 25.0
-    similarity_base_floor: float = 0.45
+    similarity_base_floor: float = 0.55
     similarity_top_k: int = 15
     axis_dedup_threshold: float = 0.78
-    axis_whole_floor: float = 0.68
-    axis_chunk_floor: float = 0.68
+    axis_whole_floor: float = 0.74
+    axis_chunk_floor: float = 0.74
+    max_suggested_edges_per_pair: int = 2
     cors_origins: str = "http://localhost:5173,https://aenima.room237.site"
 
     model_config = SettingsConfigDict(

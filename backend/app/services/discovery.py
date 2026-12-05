@@ -249,45 +249,55 @@ def discover_axis_edges_for_node(
 
     axes = build_deduplicated_axes(chunk_items, settings.axis_dedup_threshold)
     existing_keys = _load_existing_ai_edge_keys(db, node_id)
-    created = 0
+
+    # Track current count of AI edges per (src, dst, mode) to cap parallel clutter.
+    pair_mode_counts: dict[tuple[UUID, UUID, str], int] = defaultdict(int)
+    for src, dst, mode, _ in existing_keys:
+        pair_mode_counts[(src, dst, mode)] += 1
+
+    # Build candidate edges using hub-star topology per axis (O(k) instead of O(k^2)),
+    # then insert strongest candidates first up to max_suggested_edges_per_pair.
+    candidates: list[tuple[float, UUID, UUID, str, str, dict[str, Any]]] = []
 
     for axis in axes:
         axis_key = str(axis.seed.embedding_id)
 
-        # Mode 2: whole_on_axes — test every whole-note vector against this chunk-derived axis
-        target_whole = whole_by_node.get(node_id)
-        if target_whole:
-            target_whole_mat = np.vstack(target_whole)
-            target_score = float(np.max(target_whole_mat @ axis.seed.vec))
-            if target_score >= settings.axis_whole_floor:
-                for other_id, other_vecs in whole_by_node.items():
-                    if other_id == node_id or not other_vecs:
-                        continue
-                    other_score = float(np.max(np.vstack(other_vecs) @ axis.seed.vec))
-                    if other_score < settings.axis_whole_floor:
-                        continue
-                    src, dst = canonical_pair(node_id, other_id)
-                    src_score = target_score if src == node_id else other_score
-                    dst_score = other_score if src == node_id else target_score
-                    if _insert_ai_edge(
-                        db=db,
-                        existing_keys=existing_keys,
-                        first_id=node_id,
-                        second_id=other_id,
-                        discovery_mode="whole_on_axes",
-                        axis_key=axis_key,
-                        similarity=min(target_score, other_score),
-                        evidence={
+        # Mode 2: whole_on_axes — hub is the highest-scoring note on this axis
+        matched_whole: list[tuple[UUID, float]] = []
+        for candidate_id, whole_vecs in whole_by_node.items():
+            if not whole_vecs:
+                continue
+            score = float(np.max(np.vstack(whole_vecs) @ axis.seed.vec))
+            if score >= settings.axis_whole_floor:
+                matched_whole.append((candidate_id, score))
+
+        if len(matched_whole) >= 2 and any(nid == node_id for nid, _ in matched_whole):
+            matched_whole.sort(key=lambda item: (-item[1], str(item[0])))
+            hub_id, hub_score = matched_whole[0]
+            for other_id, other_score in matched_whole[1:]:
+                if node_id not in (hub_id, other_id):
+                    continue
+                src, dst = canonical_pair(hub_id, other_id)
+                src_score = hub_score if src == hub_id else other_score
+                dst_score = other_score if src == hub_id else hub_score
+                candidates.append(
+                    (
+                        min(hub_score, other_score),
+                        hub_id,
+                        other_id,
+                        "whole_on_axes",
+                        axis_key,
+                        {
                             "axis_text": axis.seed.text,
                             "axis_start_line": axis.seed.start_line,
                             "axis_end_line": axis.seed.end_line,
                             "source_score": round(src_score, 4),
                             "target_score": round(dst_score, 4),
                         },
-                    ):
-                        created += 1
+                    )
+                )
 
-        # Mode 3: chunk_on_axes — connect distinct notes sharing chunks in this axis
+        # Mode 3: chunk_on_axes — hub is the axis seed's own note
         best_chunk_by_note: dict[UUID, tuple[ChunkVectorItem, float]] = {}
         for member, score_to_seed in axis.members:
             if score_to_seed < settings.axis_chunk_floor:
@@ -296,41 +306,64 @@ def discover_axis_edges_for_node(
             if prev is None or score_to_seed > prev[1]:
                 best_chunk_by_note[member.node_id] = (member, score_to_seed)
 
-        target_chunk_entry = best_chunk_by_note.get(node_id)
-        if target_chunk_entry is not None and len(best_chunk_by_note) >= 2:
-            target_chunk = target_chunk_entry[0]
+        hub_note_id = axis.seed.node_id
+        if (
+            len(best_chunk_by_note) >= 2
+            and hub_note_id in best_chunk_by_note
+            and node_id in best_chunk_by_note
+        ):
+            hub_chunk = best_chunk_by_note[hub_note_id][0]
             for other_id, (other_chunk, _) in best_chunk_by_note.items():
-                if other_id == node_id:
+                if other_id == hub_note_id or node_id not in (hub_note_id, other_id):
                     continue
-                pair_sim = float(np.dot(target_chunk.vec, other_chunk.vec))
+                pair_sim = float(np.dot(hub_chunk.vec, other_chunk.vec))
                 if pair_sim < settings.axis_chunk_floor:
                     continue
-                src, _ = canonical_pair(node_id, other_id)
-                chunk_src = target_chunk if src == node_id else other_chunk
-                chunk_dst = other_chunk if src == node_id else target_chunk
-                if _insert_ai_edge(
-                    db=db,
-                    existing_keys=existing_keys,
-                    first_id=node_id,
-                    second_id=other_id,
-                    discovery_mode="chunk_on_axes",
-                    axis_key=axis_key,
-                    similarity=pair_sim,
-                    evidence={
-                        "axis_text": axis.seed.text,
-                        "chunk_source": {
-                            "text": chunk_src.text,
-                            "start_line": chunk_src.start_line,
-                            "end_line": chunk_src.end_line,
+                src, _ = canonical_pair(hub_note_id, other_id)
+                chunk_src = hub_chunk if src == hub_note_id else other_chunk
+                chunk_dst = other_chunk if src == hub_note_id else hub_chunk
+                candidates.append(
+                    (
+                        pair_sim,
+                        hub_note_id,
+                        other_id,
+                        "chunk_on_axes",
+                        axis_key,
+                        {
+                            "axis_text": axis.seed.text,
+                            "chunk_source": {
+                                "text": chunk_src.text,
+                                "start_line": chunk_src.start_line,
+                                "end_line": chunk_src.end_line,
+                            },
+                            "chunk_target": {
+                                "text": chunk_dst.text,
+                                "start_line": chunk_dst.start_line,
+                                "end_line": chunk_dst.end_line,
+                            },
                         },
-                        "chunk_target": {
-                            "text": chunk_dst.text,
-                            "start_line": chunk_dst.start_line,
-                            "end_line": chunk_dst.end_line,
-                        },
-                    },
-                ):
-                    created += 1
+                    )
+                )
+
+    candidates.sort(key=lambda item: -item[0])
+    created = 0
+    for sim, first_id, second_id, mode, axis_key, evidence in candidates:
+        src, dst = canonical_pair(first_id, second_id)
+        pm_key = (src, dst, mode)
+        if pair_mode_counts[pm_key] >= settings.max_suggested_edges_per_pair:
+            continue
+        if _insert_ai_edge(
+            db=db,
+            existing_keys=existing_keys,
+            first_id=first_id,
+            second_id=second_id,
+            discovery_mode=mode,
+            axis_key=axis_key,
+            similarity=sim,
+            evidence=evidence,
+        ):
+            pair_mode_counts[pm_key] += 1
+            created += 1
 
     db.commit()
     return created

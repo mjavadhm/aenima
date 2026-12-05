@@ -50,7 +50,7 @@ export function App() {
       const [healthData, notesData, graphData, dimsData, conceptsData] = await Promise.all([
         fetchHealth(),
         fetchNotes(false),
-        fetchGraph(0.65, discoveryMode),
+        fetchGraph(0.72, discoveryMode),
         fetchDimensions(),
         fetchConcepts(),
       ]);

@@ -343,8 +343,8 @@ export function MindGraph({
             <input
               id="similarity-slider"
               type="range"
-              min={0.65}
-              max={0.95}
+              min={0.72}
+              max={0.92}
               step={0.01}
               value={minSimilarity}
               onChange={(e) => onChangeMinSimilarity(Number(e.target.value))}
