@@ -116,13 +116,14 @@ export function MindGraph({
 
   const visibleEdges = useMemo(
     () =>
-      edges.filter(
-        (edge) =>
-          edge.status === "accepted" ||
-          ((edge.discovery_mode ?? "whole") === discoveryMode &&
-            (edge.similarity ?? 0) >= minSimilarity)
+      edges.filter((edge) =>
+        viewMode === "chunks"
+          ? edge.discovery_mode === "chunk_to_chunk" && (edge.similarity ?? 0) >= minSimilarity
+          : edge.status === "accepted" ||
+            ((edge.discovery_mode ?? "whole") === discoveryMode &&
+              (edge.similarity ?? 0) >= minSimilarity)
       ),
-    [edges, discoveryMode, minSimilarity]
+    [edges, viewMode, discoveryMode, minSimilarity]
   );
 
   const acceptedCount = useMemo(
@@ -130,7 +131,7 @@ export function MindGraph({
     [visibleEdges]
   );
   const suggestedCount = visibleEdges.length - acceptedCount;
-  const activeLensCount = countActiveLenses(filters);
+  const activeLensCount = countActiveLenses(filters, viewMode);
   const hasActiveLenses = activeLensCount > 0 || Boolean(filters.focusNodeId);
   const activeModeLabel =
     viewMode === "chunks"
@@ -854,9 +855,9 @@ export function MindGraph({
               <div>
                 <h3 className="controls-sheet-title">تنظیمات و لنزهای گراف</h3>
                 <p className="controls-sheet-meta">
-                  {toPersianDigits(nodes.length)} {viewMode === "chunks" ? "تکه" : "نوشته"} ·{" "}
-                  {toPersianDigits(acceptedCount)} خط معنادار ·{" "}
-                  {toPersianDigits(suggestedCount)} خط خام
+                  {viewMode === "chunks"
+                    ? `${toPersianDigits(nodes.length)} تکه · ${toPersianDigits(visibleEdges.length)} پیوند معنایی`
+                    : `${toPersianDigits(nodes.length)} نوشته · ${toPersianDigits(acceptedCount)} خط معنادار · ${toPersianDigits(suggestedCount)} خط خام`}
                 </p>
               </div>
               <div className="header-btn-group">
@@ -923,6 +924,7 @@ export function MindGraph({
 
               <GraphLensBar
                 embedded
+                viewMode={viewMode}
                 filters={filters}
                 dimensions={dimensions}
                 concepts={concepts}

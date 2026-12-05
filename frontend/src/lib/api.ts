@@ -88,20 +88,23 @@ export function fetchGraph(
   discoveryMode: DiscoveryMode = "whole_on_axes",
   filters?: Partial<GraphFilterState>
 ): Promise<GraphResponse> {
+  const isChunks = viewMode === "chunks";
   const params = new URLSearchParams({
     min_similarity: minSimilarity.toFixed(2),
     view_mode: viewMode,
     discovery_mode: discoveryMode,
-    status: filters?.status ?? "all",
+    status: isChunks ? "suggested" : (filters?.status ?? "all"),
   });
-  if (filters?.filterLogic) {
-    params.set("filter_logic", filters.filterLogic);
-  }
-  for (const dimId of filters?.dimensionIds ?? []) {
-    params.append("dimension_ids", String(dimId));
-  }
-  for (const conceptId of filters?.conceptIds ?? []) {
-    params.append("concept_ids", conceptId);
+  if (!isChunks) {
+    if (filters?.filterLogic) {
+      params.set("filter_logic", filters.filterLogic);
+    }
+    for (const dimId of filters?.dimensionIds ?? []) {
+      params.append("dimension_ids", String(dimId));
+    }
+    for (const conceptId of filters?.conceptIds ?? []) {
+      params.append("concept_ids", conceptId);
+    }
   }
   if (filters?.fromOccurred) {
     params.set("from_occurred", filters.fromOccurred);

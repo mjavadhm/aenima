@@ -6,6 +6,7 @@ import type {
   GraphFilterLogic,
   GraphFilterState,
   GraphStatusFilter,
+  GraphViewMode,
 } from "../types";
 import {
   JalaliDateFields,
@@ -15,6 +16,7 @@ import {
 } from "./JalaliDateFields";
 
 interface GraphLensBarProps {
+  viewMode?: GraphViewMode;
   filters: GraphFilterState;
   dimensions: DimensionItem[];
   concepts: ConceptItem[];
@@ -31,11 +33,16 @@ const STATUS_OPTIONS: Array<{ value: GraphStatusFilter; label: string }> = [
   { value: "suggested", label: "فقط خام" },
 ];
 
-export function countActiveLenses(filters: GraphFilterState): number {
+export function countActiveLenses(
+  filters: GraphFilterState,
+  viewMode: GraphViewMode = "notes"
+): number {
   let count = 0;
-  if (filters.status !== "all") count += 1;
-  if (filters.dimensionIds.length > 0) count += 1;
-  if (filters.conceptIds.length > 0) count += 1;
+  if (viewMode === "notes") {
+    if (filters.status !== "all") count += 1;
+    if (filters.dimensionIds.length > 0) count += 1;
+    if (filters.conceptIds.length > 0) count += 1;
+  }
   if (filters.fromOccurred || filters.toOccurred) count += 1;
   if (filters.exceptionOnly) count += 1;
   if (filters.hideIsolated) count += 1;
@@ -43,6 +50,7 @@ export function countActiveLenses(filters: GraphFilterState): number {
 }
 
 export function GraphLensBar({
+  viewMode = "notes",
   filters,
   dimensions,
   concepts,
@@ -61,7 +69,7 @@ export function GraphLensBar({
     buildJalaliSelection(undefined, "day")
   );
 
-  const activeCount = countActiveLenses(filters);
+  const activeCount = countActiveLenses(filters, viewMode);
 
   const toggleDimension = (dimId: number) => {
     const exists = filters.dimensionIds.includes(dimId);
@@ -182,94 +190,98 @@ export function GraphLensBar({
 
       {showDrawer && (
         <section className="lens-drawer" aria-label="فیلترها و لنزهای گراف">
-          <div className="lens-group">
-            <span className="lens-heading">وضعیت پیوندها</span>
-            <div className="lens-chips">
-              {STATUS_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={`filter-pill ${filters.status === opt.value ? "is-active" : ""}`}
-                  onClick={() => onChangeFilters({ ...filters, status: opt.value })}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="lens-group">
-            <div className="lens-heading-row">
-              <span className="lens-heading">ابعاد ارتباط</span>
-              <div className="lens-subactions">
-                <div className="mode-switch" role="group" aria-label="منطق ترکیب فیلترها">
-                  <button
-                    type="button"
-                    className={`mode-btn ${filters.filterLogic === "or" ? "is-active" : ""}`}
-                    onClick={() => setLogic("or")}
-                  >
-                    هرکدام
-                  </button>
-                  <button
-                    type="button"
-                    className={`mode-btn ${filters.filterLogic === "and" ? "is-active" : ""}`}
-                    onClick={() => setLogic("and")}
-                  >
-                    تقاطع
-                  </button>
-                </div>
-                <button type="button" className="ghost-btn" onClick={onOpenDimensionManager}>
-                  مدیریت ابعاد
-                </button>
-              </div>
-            </div>
-            <div className="lens-chips">
-              {dimensions.map((dim) => {
-                const selected = filters.dimensionIds.includes(dim.id);
-                return (
-                  <button
-                    key={dim.id}
-                    type="button"
-                    className={`dim-pill ${selected ? "is-selected" : ""}`}
-                    style={
-                      selected
-                        ? { borderColor: dim.color, backgroundColor: `${dim.color}22` }
-                        : undefined
-                    }
-                    onClick={() => toggleDimension(dim.id)}
-                  >
-                    <span className="dim-dot" style={{ backgroundColor: dim.color }} />
-                    <span>{dim.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="lens-group">
-            <span className="lens-heading">مفاهیم</span>
-            {concepts.length > 0 ? (
-              <div className="lens-chips">
-                {concepts.map((concept) => {
-                  const selected = filters.conceptIds.includes(concept.id);
-                  return (
+          {viewMode === "notes" && (
+            <>
+              <div className="lens-group">
+                <span className="lens-heading">وضعیت پیوندها</span>
+                <div className="lens-chips">
+                  {STATUS_OPTIONS.map((opt) => (
                     <button
-                      key={concept.id}
+                      key={opt.value}
                       type="button"
-                      className={`filter-pill ${selected ? "is-active" : ""}`}
-                      onClick={() => toggleConcept(concept.id)}
+                      className={`filter-pill ${filters.status === opt.value ? "is-active" : ""}`}
+                      onClick={() => onChangeFilters({ ...filters, status: opt.value })}
                     >
-                      {concept.name}
+                      {opt.label}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
-            ) : (
-              <p className="lens-muted-copy">
-                وقتی روی یک خط معنای تازه بگذاری، مفاهیم اینجا برای فیلتر سریع ظاهر می‌شوند.
-              </p>
-            )}
-          </div>
+
+              <div className="lens-group">
+                <div className="lens-heading-row">
+                  <span className="lens-heading">ابعاد ارتباط</span>
+                  <div className="lens-subactions">
+                    <div className="mode-switch" role="group" aria-label="منطق ترکیب فیلترها">
+                      <button
+                        type="button"
+                        className={`mode-btn ${filters.filterLogic === "or" ? "is-active" : ""}`}
+                        onClick={() => setLogic("or")}
+                      >
+                        هرکدام
+                      </button>
+                      <button
+                        type="button"
+                        className={`mode-btn ${filters.filterLogic === "and" ? "is-active" : ""}`}
+                        onClick={() => setLogic("and")}
+                      >
+                        تقاطع
+                      </button>
+                    </div>
+                    <button type="button" className="ghost-btn" onClick={onOpenDimensionManager}>
+                      مدیریت ابعاد
+                    </button>
+                  </div>
+                </div>
+                <div className="lens-chips">
+                  {dimensions.map((dim) => {
+                    const selected = filters.dimensionIds.includes(dim.id);
+                    return (
+                      <button
+                        key={dim.id}
+                        type="button"
+                        className={`dim-pill ${selected ? "is-selected" : ""}`}
+                        style={
+                          selected
+                            ? { borderColor: dim.color, backgroundColor: `${dim.color}22` }
+                            : undefined
+                        }
+                        onClick={() => toggleDimension(dim.id)}
+                      >
+                        <span className="dim-dot" style={{ backgroundColor: dim.color }} />
+                        <span>{dim.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="lens-group">
+                <span className="lens-heading">مفاهیم</span>
+                {concepts.length > 0 ? (
+                  <div className="lens-chips">
+                    {concepts.map((concept) => {
+                      const selected = filters.conceptIds.includes(concept.id);
+                      return (
+                        <button
+                          key={concept.id}
+                          type="button"
+                          className={`filter-pill ${selected ? "is-active" : ""}`}
+                          onClick={() => toggleConcept(concept.id)}
+                        >
+                          {concept.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="lens-muted-copy">
+                    وقتی روی یک خط معنای تازه بگذاری، مفاهیم اینجا برای فیلتر سریع ظاهر می‌شوند.
+                  </p>
+                )}
+              </div>
+            </>
+          )}
 
           <div className="lens-group">
             <span className="lens-heading">بازهٔ زمانی وقوع (شمسی)</span>

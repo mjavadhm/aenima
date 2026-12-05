@@ -146,13 +146,14 @@ export function App() {
 
   const visibleEdges = useMemo(
     () =>
-      graph.edges.filter(
-        (edge) =>
-          edge.status === "accepted" ||
-          ((edge.discovery_mode ?? "whole") === discoveryMode &&
-            (edge.similarity ?? 0) >= minSimilarity)
+      graph.edges.filter((edge) =>
+        viewMode === "chunks"
+          ? edge.discovery_mode === "chunk_to_chunk" && (edge.similarity ?? 0) >= minSimilarity
+          : edge.status === "accepted" ||
+            ((edge.discovery_mode ?? "whole") === discoveryMode &&
+              (edge.similarity ?? 0) >= minSimilarity)
       ),
-    [graph.edges, discoveryMode, minSimilarity]
+    [graph.edges, viewMode, discoveryMode, minSimilarity]
   );
 
   const handleChangeDiscoveryMode = useCallback((mode: DiscoveryMode) => {

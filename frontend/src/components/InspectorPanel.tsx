@@ -111,6 +111,9 @@ export function InspectorPanel({
     setNodeError(null);
   }, [selectedNode]);
 
+  const isPureSemanticChunkEdge =
+    selectedEdge?.discovery_mode === "chunk_to_chunk" && selectedEdge.origin === "ai_suggested";
+
   if (selectedEdge) {
     const sourceNode = nodeMap.get(edgeSourceKey(selectedEdge));
     const targetNode = nodeMap.get(edgeTargetKey(selectedEdge));
@@ -118,6 +121,47 @@ export function InspectorPanel({
       selectedEdge.similarity !== null
         ? toPersianDigits(Math.round(selectedEdge.similarity * 100))
         : null;
+
+    if (isPureSemanticChunkEdge) {
+      return (
+        <div className="inspector">
+          <div className="inspector-header">
+            <div>
+              <h3 className="inspector-title">پیوند معنایی بین تکه‌ها</h3>
+              <p className="inspector-subtitle">
+                شباهت چانک به چانک{closeness !== null ? ` (${closeness}٪)` : ""}
+              </p>
+            </div>
+            <button type="button" className="ghost-btn" onClick={onClose}>
+              بستن
+            </button>
+          </div>
+
+          <div className="pair-stack">
+            {[sourceNode, targetNode].map(
+              (chunkNode) =>
+                chunkNode && (
+                  <article key={chunkNode.id} className="pair-node">
+                    <div className="pair-node-head">
+                      <button
+                        type="button"
+                        className="link-heading"
+                        onClick={() => onSelectNode(chunkNode.note_id ?? chunkNode.id)}
+                      >
+                        {chunkNode.parent_title || chunkNode.label}
+                      </button>
+                      <span className="note-row-date">
+                        {formatJalali(chunkNode.occurred_at, chunkNode.occurred_precision)}
+                      </span>
+                    </div>
+                    <p className="full-note-body">{chunkNode.content}</p>
+                  </article>
+                )
+            )}
+          </div>
+        </div>
+      );
+    }
 
     const handleAcceptEdge = async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
@@ -569,7 +613,7 @@ export function InspectorPanel({
         </>
       )}
 
-      {otherNodes.length > 0 && !isEditingNode && (
+      {otherNodes.length > 0 && !isEditingNode && !isChunkNode && (
         <div className="manual-link-section">
           <button
             type="button"
@@ -669,9 +713,11 @@ export function InspectorPanel({
                     <span className="connection-score">
                       {edge.status === "accepted"
                         ? edge.concept_name || edge.dimension_name || "معنادار"
-                        : pct !== null
-                          ? `خام ${pct}٪`
-                          : "خام"}
+                        : isChunkNode && pct !== null
+                          ? `${pct}٪`
+                          : pct !== null
+                            ? `خام ${pct}٪`
+                            : "خام"}
                     </span>
                   </button>
                 </li>
