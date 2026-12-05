@@ -134,6 +134,21 @@ export function jalaliToIso(jy: number, jm: number, jd: number): string {
   return new Date(gy, gm - 1, gd, 12, 0, 0).toISOString();
 }
 
+export function jalaliBoundaryToIso(
+  jy: number,
+  jm: number,
+  jd: number,
+  boundary: "start" | "end"
+): string {
+  const safeDay = Math.min(jd, jalaliMonthLength(jy, jm));
+  const { gy, gm, gd } = d2g(j2d(jy, jm, safeDay));
+  const date =
+    boundary === "start"
+      ? new Date(gy, gm - 1, gd, 0, 0, 0, 0)
+      : new Date(gy, gm - 1, gd, 23, 59, 59, 999);
+  return date.toISOString();
+}
+
 export function toPersianDigits(value: string | number): string {
   return String(value).replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]);
 }

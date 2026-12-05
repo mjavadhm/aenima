@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import {
   PERSIAN_MONTHS,
   gregorianToJalali,
+  jalaliBoundaryToIso,
   jalaliMonthLength,
   jalaliToIso,
   toPersianDigits,
@@ -38,6 +39,22 @@ export function selectionToOccurredPayload(selection: JalaliSelection): {
     occurred_at: jalaliToIso(selection.jy, targetMonth, targetDay),
     occurred_precision: selection.precision,
   };
+}
+
+export function selectionToRangeBoundaryIso(
+  selection: JalaliSelection,
+  boundary: "start" | "end"
+): string {
+  const targetMonth =
+    selection.precision === "year" ? (boundary === "start" ? 1 : 12) : selection.jm;
+  const maxDay = jalaliMonthLength(selection.jy, targetMonth);
+  const targetDay =
+    selection.precision === "day" || selection.precision === "exact"
+      ? Math.min(selection.jd, maxDay)
+      : boundary === "start"
+        ? 1
+        : maxDay;
+  return jalaliBoundaryToIso(selection.jy, targetMonth, targetDay, boundary);
 }
 
 interface JalaliDateFieldsProps {

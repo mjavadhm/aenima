@@ -2,6 +2,21 @@ export type OccurredPrecision = "exact" | "day" | "month" | "year";
 export type EdgeOrigin = "ai_suggested" | "manual";
 export type EdgeStatus = "suggested" | "accepted" | "rejected";
 export type DiscoveryMode = "whole" | "whole_on_axes" | "chunk_on_axes";
+export type GraphStatusFilter = "all" | "accepted" | "suggested";
+export type GraphFilterLogic = "or" | "and";
+
+export interface GraphFilterState {
+  status: GraphStatusFilter;
+  dimensionIds: number[];
+  conceptIds: string[];
+  filterLogic: GraphFilterLogic;
+  fromOccurred: string | null;
+  toOccurred: string | null;
+  exceptionOnly: boolean;
+  hideIsolated: boolean;
+  focusNodeId: string | null;
+  focusDepth: 1 | 2;
+}
 
 export interface NoteChunkItem {
   id: number;
@@ -145,6 +160,8 @@ export interface GraphMeta {
   total_nodes: number;
   embedded_nodes: number;
   missing_embeddings: number;
+  filtered_nodes?: number | null;
+  filtered_edges?: number | null;
 }
 
 export interface GraphResponse {

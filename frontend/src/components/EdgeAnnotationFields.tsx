@@ -1,16 +1,8 @@
 import { useState } from "react";
 import { createDimension } from "../lib/api";
 import { toPersianDigits } from "../lib/jalali";
+import { DIMENSION_SWATCH_COLORS } from "../lib/palette";
 import type { ConceptItem, DimensionItem } from "../types";
-
-const SWATCH_COLORS = [
-  "#EC4899",
-  "#3B82F6",
-  "#10B981",
-  "#F59E0B",
-  "#8B5CF6",
-  "#14B8A6",
-] as const;
 
 interface EdgeAnnotationFieldsProps {
   dimensions: DimensionItem[];
@@ -41,7 +33,7 @@ export function EdgeAnnotationFields({
 }: EdgeAnnotationFieldsProps) {
   const [addingDimension, setAddingDimension] = useState(false);
   const [newDimName, setNewDimName] = useState("");
-  const [newDimColor, setNewDimColor] = useState<string>(SWATCH_COLORS[0]);
+  const [newDimColor, setNewDimColor] = useState<string>(DIMENSION_SWATCH_COLORS[0]);
   const [dimError, setDimError] = useState<string | null>(null);
   const [creatingDim, setCreatingDim] = useState(false);
 
@@ -108,7 +100,7 @@ export function EdgeAnnotationFields({
               onChange={(e) => setNewDimName(e.target.value)}
             />
             <div className="swatch-row">
-              {SWATCH_COLORS.map((color) => (
+              {DIMENSION_SWATCH_COLORS.map((color) => (
                 <button
                   key={color}
                   type="button"

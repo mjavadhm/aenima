@@ -5,6 +5,7 @@ import type {
   DimensionItem,
   DiscoveryMode,
   GraphEdge,
+  GraphFilterState,
   GraphResponse,
   HealthResponse,
   NoteDetailItem,
@@ -81,14 +82,40 @@ export function deleteNote(noteId: string): Promise<void> {
 }
 
 export function fetchGraph(
-  minSimilarity = 0.65,
-  discoveryMode: DiscoveryMode = "chunk_on_axes"
+  minSimilarity = 0.72,
+  discoveryMode: DiscoveryMode = "chunk_on_axes",
+  filters?: Partial<GraphFilterState>
 ): Promise<GraphResponse> {
   const params = new URLSearchParams({
     min_similarity: minSimilarity.toFixed(2),
     discovery_mode: discoveryMode,
-    status: "all",
+    status: filters?.status ?? "all",
   });
+  if (filters?.filterLogic) {
+    params.set("filter_logic", filters.filterLogic);
+  }
+  for (const dimId of filters?.dimensionIds ?? []) {
+    params.append("dimension_ids", String(dimId));
+  }
+  for (const conceptId of filters?.conceptIds ?? []) {
+    params.append("concept_ids", conceptId);
+  }
+  if (filters?.fromOccurred) {
+    params.set("from_occurred", filters.fromOccurred);
+  }
+  if (filters?.toOccurred) {
+    params.set("to_occurred", filters.toOccurred);
+  }
+  if (filters?.exceptionOnly) {
+    params.set("exception_only", "true");
+  }
+  if (filters?.hideIsolated) {
+    params.set("hide_isolated", "true");
+  }
+  if (filters?.focusNodeId) {
+    params.set("focus_node_id", filters.focusNodeId);
+    params.set("depth", String(filters.focusDepth ?? 1));
+  }
   return requestJson<GraphResponse>(`/api/graph?${params.toString()}`);
 }
 
@@ -110,6 +137,27 @@ export function createDimension(payload: {
   return requestJson<DimensionItem>("/api/dimensions", {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+}
+
+export function updateDimension(
+  dimensionId: number,
+  payload: {
+    name?: string;
+    color?: string;
+    description?: string | null;
+    sort_order?: number;
+  }
+): Promise<DimensionItem> {
+  return requestJson<DimensionItem>(`/api/dimensions/${dimensionId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteDimension(dimensionId: number): Promise<void> {
+  return requestJson<void>(`/api/dimensions/${dimensionId}`, {
+    method: "DELETE",
   });
 }
 
