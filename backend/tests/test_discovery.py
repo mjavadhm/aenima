@@ -204,6 +204,8 @@ def test_notes_and_graph_endpoints_smoke(monkeypatch: pytest.MonkeyPatch) -> Non
             "total_nodes": 1,
             "embedded_nodes": 1,
             "missing_embeddings": 0,
+            "filtered_nodes": 1,
+            "filtered_edges": 1,
         }
         assert body["nodes"][0]["embedding_chunk_count"] == 2
         assert body["nodes"][0]["is_exception"] is True

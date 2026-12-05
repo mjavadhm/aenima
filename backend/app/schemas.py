@@ -10,6 +10,7 @@ EdgeOriginType = Literal["ai_suggested", "manual"]
 EdgeStatusType = Literal["suggested", "accepted", "rejected"]
 DiscoveryModeType = Literal["whole", "whole_on_axes", "chunk_on_axes"]
 GraphStatusFilter = Literal["all", "suggested", "accepted"]
+GraphFilterLogic = Literal["or", "and"]
 
 
 def _strip_optional_text(value: str | None) -> str | None:
@@ -269,11 +270,13 @@ class GraphNodeOut(BaseModel):
 
 
 class GraphMetaOut(BaseModel):
-    """Aggregate embedding health counters returned alongside graph data."""
+    """Aggregate embedding health and view counters returned alongside graph data."""
 
     total_nodes: int
     embedded_nodes: int
     missing_embeddings: int
+    filtered_nodes: int | None = None
+    filtered_edges: int | None = None
 
 
 class GraphResponse(BaseModel):
