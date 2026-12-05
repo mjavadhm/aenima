@@ -29,6 +29,8 @@ interface InspectorPanelProps {
   onDimensionCreated: (dimension: DimensionItem) => void;
   onRefresh: () => Promise<void>;
   onClose: () => void;
+  isFocused?: boolean;
+  onToggleFocus?: (nodeId: string) => void;
 }
 
 export function InspectorPanel({
@@ -44,6 +46,8 @@ export function InspectorPanel({
   onDimensionCreated,
   onRefresh,
   onClose,
+  isFocused = false,
+  onToggleFocus,
 }: InspectorPanelProps) {
   // Edge review state
   const [edgeDimId, setEdgeDimId] = useState<number | null>(null);
@@ -361,6 +365,15 @@ export function InspectorPanel({
           </p>
         </div>
         <div className="header-btn-group">
+          {onToggleFocus && (
+            <button
+              type="button"
+              className={isFocused ? "filter-pill is-active" : "ghost-btn"}
+              onClick={() => onToggleFocus(selectedNode.id)}
+            >
+              {isFocused ? "خروج از تمرکز" : "تمرکز"}
+            </button>
+          )}
           {!isEditingNode && (
             <button
               type="button"

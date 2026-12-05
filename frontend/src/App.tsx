@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { DimensionManagerModal } from "./components/DimensionManagerModal";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { MindGraph } from "./components/MindGraph";
 import { NoteComposer } from "./components/NoteComposer";
@@ -16,6 +17,7 @@ import type {
   ConceptItem,
   DimensionItem,
   DiscoveryMode,
+  GraphFilterState,
   GraphResponse,
   HealthResponse,
   NoteItem,
@@ -23,6 +25,19 @@ import type {
 
 type DeskTab = "write" | "archive";
 type MobileView = "graph" | "desk";
+
+const DEFAULT_FILTERS: GraphFilterState = {
+  status: "all",
+  dimensionIds: [],
+  conceptIds: [],
+  filterLogic: "or",
+  fromOccurred: null,
+  toOccurred: null,
+  exceptionOnly: false,
+  hideIsolated: false,
+  focusNodeId: null,
+  focusDepth: 1,
+};
 
 export function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -36,6 +51,8 @@ export function App() {
   });
   const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("chunk_on_axes");
   const [minSimilarity, setMinSimilarity] = useState(0.78);
+  const [filters, setFilters] = useState<GraphFilterState>(DEFAULT_FILTERS);
+  const [dimManagerOpen, setDimManagerOpen] = useState(false);
   const [deskTab, setDeskTab] = useState<DeskTab>("write");
   const [mobileView, setMobileView] = useState<MobileView>("graph");
   const [exceptionOnly, setExceptionOnly] = useState(false);
@@ -50,7 +67,7 @@ export function App() {
       const [healthData, notesData, graphData, dimsData, conceptsData] = await Promise.all([
         fetchHealth(),
         fetchNotes(false),
-        fetchGraph(0.72, discoveryMode),
+        fetchGraph(0.72, discoveryMode, filters),
         fetchDimensions(),
         fetchConcepts(),
       ]);
@@ -59,13 +76,21 @@ export function App() {
       setGraph(graphData);
       setDimensions(dimsData);
       setConcepts(conceptsData);
+      // Drop any deleted dimension IDs from active lens state
+      setFilters((prev) => {
+        const validIds = new Set(dimsData.map((d) => d.id));
+        const pruned = prev.dimensionIds.filter((id) => validIds.has(id));
+        return pruned.length === prev.dimensionIds.length
+          ? prev
+          : { ...prev, dimensionIds: pruned };
+      });
       setError(null);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "ارتباط با حافظهٔ آرشیو برقرار نشد.");
     } finally {
       setLoading(false);
     }
-  }, [discoveryMode]);
+  }, [discoveryMode, filters]);
 
   useEffect(() => {
     void loadWorkspace();
@@ -135,6 +160,36 @@ export function App() {
   const handleDimensionCreated = useCallback((dimension: DimensionItem) => {
     setDimensions((prev) => [...prev, dimension]);
   }, []);
+
+  const handleToggleFocus = useCallback((nodeId: string) => {
+    setFilters((prev) => {
+      const isSame = prev.focusNodeId === nodeId;
+      if (!isSame) {
+        setMobileView("graph");
+      }
+      return {
+        ...prev,
+        focusNodeId: isSame ? null : nodeId,
+        focusDepth: 1,
+      };
+    });
+  }, []);
+
+  const handleResetLenses = useCallback(() => {
+    setFilters((prev) => ({
+      ...DEFAULT_FILTERS,
+      focusNodeId: prev.focusNodeId,
+      focusDepth: prev.focusDepth,
+    }));
+  }, []);
+
+  const focusNodeLabel = useMemo(() => {
+    if (!filters.focusNodeId) return null;
+    const matchedGraphNode = graph.nodes.find((n) => n.id === filters.focusNodeId);
+    if (matchedGraphNode) return matchedGraphNode.title || matchedGraphNode.label;
+    const matchedNote = notes.find((n) => n.id === filters.focusNodeId);
+    return matchedNote?.title || matchedNote?.content.slice(0, 36) || null;
+  }, [filters.focusNodeId, graph.nodes, notes]);
 
   const handleSyncEmbeddings = async () => {
     if (syncing) return;
@@ -235,6 +290,8 @@ export function App() {
               onSelectEdge={(id) => handleSelectEdge(id)}
               onDimensionCreated={handleDimensionCreated}
               onRefresh={loadWorkspace}
+              isFocused={Boolean(selectedNode && filters.focusNodeId === selectedNode.id)}
+              onToggleFocus={handleToggleFocus}
               onClose={() => {
                 setSelectedNodeId(null);
                 setSelectedEdgeId(null);
@@ -284,10 +341,18 @@ export function App() {
           <MindGraph
             nodes={graph.nodes}
             edges={graph.edges}
+            totalArchiveNodes={graph.meta.total_nodes}
             discoveryMode={discoveryMode}
             onChangeDiscoveryMode={handleChangeDiscoveryMode}
             minSimilarity={minSimilarity}
             onChangeMinSimilarity={setMinSimilarity}
+            filters={filters}
+            dimensions={dimensions}
+            concepts={concepts}
+            focusNodeLabel={focusNodeLabel}
+            onChangeFilters={setFilters}
+            onResetFilters={handleResetLenses}
+            onOpenDimensionManager={() => setDimManagerOpen(true)}
             selectedNodeId={selectedNodeId}
             selectedEdgeId={selectedEdgeId}
             onSelectNode={handleSelectNode}
@@ -301,6 +366,13 @@ export function App() {
           />
         </div>
       </main>
+
+      <DimensionManagerModal
+        open={dimManagerOpen}
+        dimensions={dimensions}
+        onClose={() => setDimManagerOpen(false)}
+        onChanged={loadWorkspace}
+      />
     </div>
   );
 }

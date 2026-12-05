@@ -1,15 +1,31 @@
 import cytoscape, { type Core, type EdgeSingular } from "cytoscape";
 import { useEffect, useMemo, useRef } from "react";
 import { toPersianDigits } from "../lib/jalali";
-import type { DiscoveryMode, GraphEdge, GraphNode } from "../types";
+import type {
+  ConceptItem,
+  DimensionItem,
+  DiscoveryMode,
+  GraphEdge,
+  GraphFilterState,
+  GraphNode,
+} from "../types";
+import { GraphLensBar, countActiveLenses } from "./GraphLensBar";
 
 interface MindGraphProps {
   nodes: GraphNode[];
   edges: GraphEdge[];
+  totalArchiveNodes: number;
   discoveryMode: DiscoveryMode;
   onChangeDiscoveryMode: (mode: DiscoveryMode) => void;
   minSimilarity: number;
   onChangeMinSimilarity: (value: number) => void;
+  filters: GraphFilterState;
+  dimensions: DimensionItem[];
+  concepts: ConceptItem[];
+  focusNodeLabel?: string | null;
+  onChangeFilters: (next: GraphFilterState) => void;
+  onResetFilters: () => void;
+  onOpenDimensionManager: () => void;
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
   onSelectNode: (id: string | null) => void;
@@ -26,10 +42,18 @@ const DISCOVERY_MODES: Array<{ value: DiscoveryMode; label: string }> = [
 export function MindGraph({
   nodes,
   edges,
+  totalArchiveNodes,
   discoveryMode,
   onChangeDiscoveryMode,
   minSimilarity,
   onChangeMinSimilarity,
+  filters,
+  dimensions,
+  concepts,
+  focusNodeLabel,
+  onChangeFilters,
+  onResetFilters,
+  onOpenDimensionManager,
   selectedNodeId,
   selectedEdgeId,
   onSelectNode,
@@ -124,6 +148,16 @@ export function MindGraph({
             "border-width": 2.5,
             width: 30,
             height: 30,
+          },
+        },
+        {
+          selector: "node.is-focused",
+          style: {
+            "background-color": "#382f22",
+            "border-color": "#d4a359",
+            "border-width": 3.2,
+            width: 31,
+            height: 31,
           },
         },
         {
@@ -276,7 +310,14 @@ export function MindGraph({
     if (!cy) return;
 
     cy.batch(() => {
-      cy.elements().removeClass("is-selected is-dimmed");
+      cy.elements().removeClass("is-selected is-dimmed is-focused");
+
+      if (filters.focusNodeId) {
+        const focusEl = cy.getElementById(filters.focusNodeId);
+        if (focusEl.nonempty()) {
+          focusEl.addClass("is-focused");
+        }
+      }
 
       if (selectedEdgeId) {
         const edgeEl = cy.getElementById(selectedEdgeId);
@@ -298,7 +339,7 @@ export function MindGraph({
         }
       }
     });
-  }, [selectedNodeId, selectedEdgeId, visibleEdges]);
+  }, [selectedNodeId, selectedEdgeId, filters.focusNodeId, visibleEdges]);
 
   const handleRelayout = () => {
     const cy = cyRef.current;
@@ -317,6 +358,8 @@ export function MindGraph({
       fit: true,
     }).run();
   };
+
+  const hasActiveLenses = countActiveLenses(filters) > 0 || Boolean(filters.focusNodeId);
 
   return (
     <section className="graph-stage" aria-label="بوم گراف ذهن">
@@ -355,11 +398,13 @@ export function MindGraph({
 
         <div className="graph-toolbar-meta">
           <span className="graph-summary">
-            {nodes.length === 0
+            {totalArchiveNodes === 0
               ? "حافظه هنوز خالی است"
-              : nodes.length === 1
-                ? "۱ نوشته در بوم"
-                : `${toPersianDigits(nodes.length)} نوشته، ${toPersianDigits(acceptedCount)} خط معنادار و ${toPersianDigits(suggestedCount)} خط خام`}
+              : nodes.length === 0
+                ? "موردی با لنز فعلی پیدا نشد"
+                : nodes.length === 1
+                  ? "۱ نوشته در بوم"
+                  : `${toPersianDigits(nodes.length)} نوشته، ${toPersianDigits(acceptedCount)} خط معنادار و ${toPersianDigits(suggestedCount)} خط خام`}
           </span>
           {nodes.length > 1 && (
             <button type="button" className="ghost-btn" onClick={handleRelayout}>
@@ -369,17 +414,58 @@ export function MindGraph({
         </div>
       </div>
 
+      <GraphLensBar
+        filters={filters}
+        dimensions={dimensions}
+        concepts={concepts}
+        focusNodeLabel={focusNodeLabel}
+        onChangeFilters={onChangeFilters}
+        onResetFilters={onResetFilters}
+        onOpenDimensionManager={onOpenDimensionManager}
+      />
+
       {nodes.length === 0 ? (
         <div className="graph-empty">
-          <p className="graph-empty-title">بوم آمادهٔ اولین گره است</p>
-          <p className="graph-empty-copy">
-            اولین دل‌نوشته‌ات را بنویس. از دومین نوشته به بعد، سیستم شباهت‌های پنهان را با خط‌های
-            خام نشان می‌دهد.
-          </p>
-          {onStartWriting && (
-            <button type="button" className="primary-btn" onClick={onStartWriting}>
-              نوشتن اولین دل‌نوشته
-            </button>
+          {totalArchiveNodes > 0 && hasActiveLenses ? (
+            <>
+              <p className="graph-empty-title">در این لنز نوشته‌ای دیده نمی‌شود</p>
+              <p className="graph-empty-copy">
+                ترکیب فیلترهای فعلی یا بازهٔ زمانی هیچ گره‌ای را دربرنمی‌گیرد.
+              </p>
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={() =>
+                  onChangeFilters({
+                    ...filters,
+                    status: "all",
+                    dimensionIds: [],
+                    conceptIds: [],
+                    fromOccurred: null,
+                    toOccurred: null,
+                    exceptionOnly: false,
+                    hideIsolated: false,
+                    focusNodeId: null,
+                    focusDepth: 1,
+                  })
+                }
+              >
+                بازگرداندن همهٔ گراف
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="graph-empty-title">بوم آمادهٔ اولین گره است</p>
+              <p className="graph-empty-copy">
+                اولین دل‌نوشته‌ات را بنویس. از دومین نوشته به بعد، سیستم شباهت‌های پنهان را با خط‌های
+                خام نشان می‌دهد.
+              </p>
+              {onStartWriting && (
+                <button type="button" className="primary-btn" onClick={onStartWriting}>
+                  نوشتن اولین دل‌نوشته
+                </button>
+              )}
+            </>
           )}
         </div>
       ) : (
