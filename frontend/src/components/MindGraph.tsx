@@ -152,13 +152,15 @@ export function MindGraph({
 
     const displayCoords: Array<{ node: SimNode; x: number; y: number }> = [];
     const coordMap = new Map<string, { x: number; y: number }>();
+    const hueMap = new Map<string, string>();
     for (const node of simNodes) {
       displayCoords.push({ node, x: node.x, y: node.y });
       coordMap.set(node.id, { x: node.x, y: node.y });
+      hueMap.set(node.id, node.hue);
     }
     displayCoordsRef.current = displayCoords;
 
-    const geoms = computeParallelEdgeGeometries(currentEdges, coordMap);
+    const geoms = computeParallelEdgeGeometries(currentEdges, coordMap, hueMap);
     edgeGeomsRef.current = geoms;
 
     const selNodeId = selectedNodeIdRef.current;
@@ -189,16 +191,15 @@ export function MindGraph({
     ctx.translate(cam.x, cam.y);
     ctx.scale(cam.scale, cam.scale);
 
-    // 1. Edges: crisp geometric lines without jittery particles
+    // 1. Edges: ultra-thin solid curved gradient filaments (inspired by Gephi constellations)
     for (const geom of geoms) {
       const isAccepted = geom.edge.status === "accepted";
       const isSelected = selEdgeId === geom.edge.id;
       const isLit = !hasHighlight || litEdges.has(geom.edge.id);
       const simNorm = Math.min(1, Math.max(0, (geom.similarity - 0.72) / 0.2));
 
-      const baseAlpha = !isLit ? 0.14 : isSelected ? 1 : isAccepted ? 0.92 : 0.28 + simNorm * 0.42;
-      const lineWidth = isSelected ? 2.4 : isAccepted ? 1.85 : 1.1 + simNorm * 0.85;
-      const strokeColor = isSelected ? "#38bdf8" : geom.color;
+      const baseAlpha = !isLit ? 0.12 : isSelected ? 0.98 : isAccepted ? 0.88 : 0.34 + simNorm * 0.36;
+      const lineWidth = isSelected ? 2.1 : isAccepted ? 1.45 : 0.85 + simNorm * 0.5;
 
       ctx.save();
       ctx.beginPath();
@@ -206,32 +207,41 @@ export function MindGraph({
       ctx.quadraticCurveTo(geom.cx, geom.cy, geom.tx, geom.ty);
 
       if (isAccepted || isSelected) {
-        ctx.strokeStyle = hexToRgba(strokeColor, baseAlpha);
+        const solidColor = isSelected ? "#ffffff" : geom.color;
+        ctx.strokeStyle = hexToRgba(solidColor, baseAlpha * 0.2);
+        ctx.lineWidth = lineWidth + 3;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(geom.sx, geom.sy);
+        ctx.quadraticCurveTo(geom.cx, geom.cy, geom.tx, geom.ty);
+        ctx.strokeStyle = hexToRgba(solidColor, baseAlpha);
         ctx.lineWidth = lineWidth;
         ctx.stroke();
       } else {
-        ctx.setLineDash([4, 5]);
-        ctx.strokeStyle = hexToRgba("#38bdf8", baseAlpha);
+        const grad = ctx.createLinearGradient(geom.sx, geom.sy, geom.tx, geom.ty);
+        grad.addColorStop(0, hexToRgba(geom.sourceHue, baseAlpha));
+        grad.addColorStop(1, hexToRgba(geom.targetHue, baseAlpha));
+        ctx.strokeStyle = grad;
         ctx.lineWidth = lineWidth;
         ctx.stroke();
-        ctx.setLineDash([]);
       }
       ctx.restore();
 
       if (isAccepted && geom.label && isLit) {
         ctx.save();
         ctx.direction = "rtl";
-        ctx.font = '500 10.5px "Vazirmatn", sans-serif';
+        ctx.font = '500 10px "Vazirmatn", sans-serif';
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         const metrics = ctx.measureText(geom.label);
-        const padX = 7;
+        const padX = 6;
         const pillW = metrics.width + padX * 2;
-        const pillH = 20;
+        const pillH = 18;
 
-        ctx.fillStyle = "#09090b";
-        ctx.strokeStyle = hexToRgba(strokeColor, 0.55);
-        ctx.lineWidth = 1;
+        ctx.fillStyle = "rgba(0, 0, 0, 0.86)";
+        ctx.strokeStyle = hexToRgba(geom.color, 0.52);
+        ctx.lineWidth = 0.9;
         ctx.beginPath();
         ctx.roundRect(geom.midX - pillW / 2, geom.midY - pillH / 2, pillW, pillH, 6);
         ctx.fill();
@@ -243,56 +253,69 @@ export function MindGraph({
       }
     }
 
-    // 2. Nodes: crisp, calm minimal dots with clean dark gap mask
+    // 2. Nodes: tiny luminous pinpoint stars with bright core and clean color halo
     for (const item of displayCoords) {
       const { node, x, y } = item;
       const isSelected = selNodeId === node.id;
       const isFocused = focNodeId === node.id;
       const isLit = !hasHighlight || litNodes.has(node.id);
-      const alpha = isLit ? 1 : 0.22;
+      const alpha = isLit ? 1 : 0.2;
 
-      const r = node.radius * (isSelected || isFocused ? 1.15 : 1);
-      const fillHex = isSelected
-        ? "#ffffff"
-        : node.isException
-          ? "#fbbf24"
-          : "#38bdf8";
+      const r = node.radius * (isSelected || isFocused ? 1.25 : 1);
+      const hue = node.hue;
 
       ctx.save();
       ctx.globalAlpha = alpha;
 
-      // Crisp cutout gap so lines terminate cleanly before touching node
-      ctx.fillStyle = "#000000";
+      // Soft pinpoint bloom directly into black void (threads meet nodes cleanly)
+      const bloomRadius = r * (isSelected ? 3.8 : 3.0);
+      const bloom = ctx.createRadialGradient(x, y, 0, x, y, bloomRadius);
+      bloom.addColorStop(0, hexToRgba(hue, isSelected ? 0.55 : 0.36));
+      bloom.addColorStop(0.5, hexToRgba(hue, 0.1));
+      bloom.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = bloom;
       ctx.beginPath();
-      ctx.arc(x, y, r + 3, 0, Math.PI * 2);
+      ctx.arc(x, y, bloomRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      // Solid crisp minimal dot
-      ctx.fillStyle = fillHex;
+      // Jewel body + crisp pinpoint core
+      ctx.fillStyle = isSelected ? "#ffffff" : hue;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
 
-      // Clean thin ring only when selected or focused
-      if (isSelected || isFocused) {
-        ctx.strokeStyle = isSelected ? "#38bdf8" : "#7dd3fc";
-        ctx.lineWidth = 1.5;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.82)";
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(1.5, r * 0.42), 0, Math.PI * 2);
+      ctx.fill();
+
+      // Thin accent ring for exceptions or selection/focus
+      if (node.isException) {
+        ctx.strokeStyle = hexToRgba("#fbbf24", 0.88);
+        ctx.lineWidth = 1.1;
         ctx.beginPath();
-        ctx.arc(x, y, r + 4.5, 0, Math.PI * 2);
+        ctx.arc(x, y, r + 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (isSelected || isFocused) {
+        ctx.strokeStyle = isSelected ? "#ffffff" : hexToRgba(hue, 0.9);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(x, y, r + (node.isException ? 5.5 : 3.8), 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      // Clean Persian label below node
-      const lines = wrapPersianLabel(node.label);
+      // Quiet clean Persian micro-label
+      const lines = wrapPersianLabel(node.label, 16);
       if (lines.length > 0) {
         ctx.direction = "rtl";
-        ctx.font = '500 11.5px "Vazirmatn", sans-serif';
+        ctx.font = '400 10.5px "Vazirmatn", sans-serif';
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
-        ctx.fillStyle = isSelected ? "#ffffff" : "#d4d4d8";
-        const labelTop = y + r + 9;
+        ctx.fillStyle = isSelected ? "#ffffff" : isLit && hasHighlight ? "#e4e4e7" : "#9ca3af";
+        const labelTop = y + r + 8;
         lines.forEach((line, lineIdx) => {
-          ctx.fillText(line, x, labelTop + lineIdx * 16);
+          ctx.fillText(line, x, labelTop + lineIdx * 15);
         });
       }
 

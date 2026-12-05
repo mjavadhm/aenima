@@ -1,11 +1,22 @@
 import type { GraphEdge, GraphNode } from "../types";
 
+export const CONSTELLATION_PALETTE = [
+  "#c084fc", // luminous violet
+  "#f43f8e", // electric magenta
+  "#38bdf8", // sky cyan
+  "#fbbf24", // warm gold
+  "#34d399", // emerald mint
+  "#818cf8", // cobalt indigo
+  "#fb7185", // coral rose
+] as const;
+
 export interface SimNode {
   id: string;
   label: string;
   isException: boolean;
   impact: number | null;
   degree: number;
+  hue: string;
   x: number;
   y: number;
   vx: number;
@@ -25,6 +36,8 @@ export interface EdgeCurveGeometry {
   midX: number;
   midY: number;
   color: string;
+  sourceHue: string;
+  targetHue: string;
   label: string;
   similarity: number;
 }
@@ -44,9 +57,89 @@ function hashPhase(id: string): number {
 }
 
 export function computeNodeRadius(impact: number | null, degree: number): number {
-  const impactBoost = impact ? impact * 0.45 : 0.6;
-  const degreeBoost = Math.min(degree, 6) * 0.35;
-  return 5.5 + impactBoost + degreeBoost;
+  const impactBoost = impact ? impact * 0.36 : 0.4;
+  const degreeBoost = Math.min(degree, 8) * 0.42;
+  return 3.8 + impactBoost + degreeBoost;
+}
+
+function assignNodeHues(nodes: GraphNode[], edges: GraphEdge[]): Map<string, string> {
+  const hues = new Map<string, string>();
+  const sortedIds = [...nodes].map((n) => n.id).sort();
+  const baseRank = new Map<string, number>();
+  sortedIds.forEach((id, idx) => baseRank.set(id, idx));
+
+  // Prefer explicit accepted dimension color when present on a node
+  const dimColorCounts = new Map<string, Map<string, number>>();
+  for (const edge of edges) {
+    if (edge.status === "accepted" && edge.dimension_color) {
+      for (const nid of [edge.source_id, edge.target_id]) {
+        const counts = dimColorCounts.get(nid) ?? new Map<string, number>();
+        counts.set(edge.dimension_color, (counts.get(edge.dimension_color) ?? 0) + 1);
+        dimColorCounts.set(nid, counts);
+      }
+    }
+  }
+
+  for (const node of nodes) {
+    const counts = dimColorCounts.get(node.id);
+    if (counts && counts.size > 0) {
+      let bestColor: string = CONSTELLATION_PALETTE[0];
+      let bestCount = -1;
+      for (const [col, cnt] of counts.entries()) {
+        if (cnt > bestCount) {
+          bestColor = col;
+          bestCount = cnt;
+        }
+      }
+      hues.set(node.id, bestColor);
+      continue;
+    }
+
+    const rank = baseRank.get(node.id) ?? 0;
+    hues.set(node.id, CONSTELLATION_PALETTE[rank % CONSTELLATION_PALETTE.length]);
+  }
+
+  // When the archive grows larger (>12 nodes), propagate hub hues into tight clusters
+  if (nodes.length > 12) {
+    const adj = new Map<string, Array<{ id: string; w: number }>>();
+    for (const edge of edges) {
+      const w = edge.status === "accepted" ? 1.5 : edge.similarity ?? 0.75;
+      const listA = adj.get(edge.source_id) ?? [];
+      listA.push({ id: edge.target_id, w });
+      adj.set(edge.source_id, listA);
+
+      const listB = adj.get(edge.target_id) ?? [];
+      listB.push({ id: edge.source_id, w });
+      adj.set(edge.target_id, listB);
+    }
+
+    for (let iter = 0; iter < 3; iter += 1) {
+      const next = new Map(hues);
+      for (const node of nodes) {
+        if (dimColorCounts.has(node.id)) continue;
+        const neighbors = adj.get(node.id);
+        if (!neighbors || neighbors.length === 0) continue;
+        const scoreByHue = new Map<string, number>();
+        for (const nb of neighbors) {
+          const nbHue = hues.get(nb.id);
+          if (!nbHue) continue;
+          scoreByHue.set(nbHue, (scoreByHue.get(nbHue) ?? 0) + nb.w);
+        }
+        let topHue = hues.get(node.id)!;
+        let topScore = 0;
+        for (const [h, s] of scoreByHue.entries()) {
+          if (s > topScore) {
+            topHue = h;
+            topScore = s;
+          }
+        }
+        next.set(node.id, topHue);
+      }
+      for (const [id, h] of next.entries()) hues.set(id, h);
+    }
+  }
+
+  return hues;
 }
 
 export function buildSimNodes(
@@ -60,6 +153,7 @@ export function buildSimNodes(
     degreeMap.set(edge.target_id, (degreeMap.get(edge.target_id) ?? 0) + 1);
   }
 
+  const nodeHues = assignNodeHues(nodes, edges);
   const spread = Math.max(125, 68 * Math.sqrt(Math.max(1, nodes.length)));
   const total = Math.max(1, nodes.length);
 
@@ -74,6 +168,7 @@ export function buildSimNodes(
       isException: node.is_exception,
       impact: node.impact,
       degree,
+      hue: nodeHues.get(node.id) ?? CONSTELLATION_PALETTE[0],
       x: prev ? prev.x : nodes.length === 1 ? 0 : Math.cos(angle) * spread,
       y: prev ? prev.y : nodes.length === 1 ? 0 : Math.sin(angle) * spread,
       vx: prev ? prev.vx : 0,
@@ -181,7 +276,8 @@ export function stepForceSimulation(
 
 export function computeParallelEdgeGeometries(
   edges: GraphEdge[],
-  nodeCoords: Map<string, { x: number; y: number }>
+  nodeCoords: Map<string, { x: number; y: number }>,
+  nodeHues?: Map<string, string>
 ): EdgeCurveGeometry[] {
   const pairGroups = new Map<string, GraphEdge[]>();
   for (const edge of edges) {
@@ -210,21 +306,25 @@ export function computeParallelEdgeGeometries(
       const dy = ty - sy;
       const len = Math.max(1, Math.hypot(dx, dy));
 
-      // Use canonical orientation so parallel arcs spread evenly
+      // Canonical perpendicular orientation for smooth organic Gephi-like sweeping arcs
       const canonFlip = edge.source_id < edge.target_id ? 1 : -1;
       const nx = (-dy / len) * canonFlip;
       const ny = (dx / len) * canonFlip;
 
-      let offset = 0;
+      const baseSweep = Math.min(44, Math.max(18, len * 0.14));
+      let offset = baseSweep;
       if (total > 1) {
         const centeredIndex = idx - (total - 1) / 2;
-        offset = centeredIndex * 38;
+        offset = centeredIndex * 36 + baseSweep * 0.4;
       }
 
       const cx = (sx + tx) / 2 + nx * offset;
       const cy = (sy + ty) / 2 + ny * offset;
       const midX = 0.25 * sx + 0.5 * cx + 0.25 * tx;
       const midY = 0.25 * sy + 0.5 * cy + 0.25 * ty;
+
+      const sourceHue = nodeHues?.get(edge.source_id) ?? CONSTELLATION_PALETTE[0];
+      const targetHue = nodeHues?.get(edge.target_id) ?? CONSTELLATION_PALETTE[2];
 
       result.push({
         edge,
@@ -236,7 +336,9 @@ export function computeParallelEdgeGeometries(
         ty,
         midX,
         midY,
-        color: edge.dimension_color || "#00f0ff",
+        color: edge.dimension_color || sourceHue,
+        sourceHue,
+        targetHue,
         label: edge.concept_name || edge.dimension_name || "",
         similarity: edge.similarity ?? 0.8,
       });

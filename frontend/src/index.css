@@ -4,12 +4,12 @@
   --ink-well: #09090b;
   --ink-surface: #141418;
   --ink-line: rgba(255, 255, 255, 0.1);
-  --neon-line: rgba(56, 189, 248, 0.42);
-  --neon-soft: rgba(56, 189, 248, 0.12);
+  --neon-line: rgba(192, 132, 252, 0.42);
+  --neon-soft: rgba(192, 132, 252, 0.13);
   --neon-glow: none;
   --bone: #f4f4f5;
   --ash: #8b909a;
-  --neon: #38bdf8;
+  --neon: #c084fc;
   --amber: #fbbf24;
   --sage: #34d399;
   --crimson: #f87171;
