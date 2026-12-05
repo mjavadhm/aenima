@@ -121,15 +121,22 @@ def _insert_ai_edge(
     axis_key: str,
     similarity: float,
     evidence: dict[str, Any],
+    first_chunk_id: int | None = None,
+    second_chunk_id: int | None = None,
 ) -> bool:
     src, dst = canonical_pair(first_id, second_id)
     key = (src, dst, discovery_mode, axis_key)
     if key in existing_keys:
         return False
 
+    src_chunk = first_chunk_id if src == first_id else second_chunk_id
+    dst_chunk = second_chunk_id if src == first_id else first_chunk_id
+
     edge = Edge(
         source_id=src,
         target_id=dst,
+        source_chunk_id=src_chunk,
+        target_chunk_id=dst_chunk,
         origin="ai_suggested",
         status="suggested",
         discovery_mode=discovery_mode,
@@ -200,7 +207,7 @@ def discover_axis_edges_for_node(
     node_id: UUID,
     settings: Settings,
 ) -> int:
-    """Modes 2 & 3: Build deduplicated LLM-chunk axes and create whole_on_axes + chunk_on_axes edges."""
+    """Whole-to-Axis mode: build deduplicated LLM-chunk axes and connect matching whole notes."""
     model = settings.gemini_embedding_model
 
     whole_rows = db.execute(
@@ -255,14 +262,12 @@ def discover_axis_edges_for_node(
     for src, dst, mode, _ in existing_keys:
         pair_mode_counts[(src, dst, mode)] += 1
 
-    # Build candidate edges using hub-star topology per axis (O(k) instead of O(k^2)),
-    # then insert strongest candidates first up to max_suggested_edges_per_pair.
+    # Hub-star topology per axis (O(k) instead of O(k^2)), strongest first.
     candidates: list[tuple[float, UUID, UUID, str, str, dict[str, Any]]] = []
 
     for axis in axes:
         axis_key = str(axis.seed.embedding_id)
 
-        # Mode 2: whole_on_axes — hub is the highest-scoring note on this axis
         matched_whole: list[tuple[UUID, float]] = []
         for candidate_id, whole_vecs in whole_by_node.items():
             if not whole_vecs:
@@ -297,54 +302,6 @@ def discover_axis_edges_for_node(
                     )
                 )
 
-        # Mode 3: chunk_on_axes — hub is the axis seed's own note
-        best_chunk_by_note: dict[UUID, tuple[ChunkVectorItem, float]] = {}
-        for member, score_to_seed in axis.members:
-            if score_to_seed < settings.axis_chunk_floor:
-                continue
-            prev = best_chunk_by_note.get(member.node_id)
-            if prev is None or score_to_seed > prev[1]:
-                best_chunk_by_note[member.node_id] = (member, score_to_seed)
-
-        hub_note_id = axis.seed.node_id
-        if (
-            len(best_chunk_by_note) >= 2
-            and hub_note_id in best_chunk_by_note
-            and node_id in best_chunk_by_note
-        ):
-            hub_chunk = best_chunk_by_note[hub_note_id][0]
-            for other_id, (other_chunk, _) in best_chunk_by_note.items():
-                if other_id == hub_note_id or node_id not in (hub_note_id, other_id):
-                    continue
-                pair_sim = float(np.dot(hub_chunk.vec, other_chunk.vec))
-                if pair_sim < settings.axis_chunk_floor:
-                    continue
-                src, _ = canonical_pair(hub_note_id, other_id)
-                chunk_src = hub_chunk if src == hub_note_id else other_chunk
-                chunk_dst = other_chunk if src == hub_note_id else hub_chunk
-                candidates.append(
-                    (
-                        pair_sim,
-                        hub_note_id,
-                        other_id,
-                        "chunk_on_axes",
-                        axis_key,
-                        {
-                            "axis_text": axis.seed.text,
-                            "chunk_source": {
-                                "text": chunk_src.text,
-                                "start_line": chunk_src.start_line,
-                                "end_line": chunk_src.end_line,
-                            },
-                            "chunk_target": {
-                                "text": chunk_dst.text,
-                                "start_line": chunk_dst.start_line,
-                                "end_line": chunk_dst.end_line,
-                            },
-                        },
-                    )
-                )
-
     candidates.sort(key=lambda item: -item[0])
     created = 0
     for sim, first_id, second_id, mode, axis_key, evidence in candidates:
@@ -369,8 +326,105 @@ def discover_axis_edges_for_node(
     return created
 
 
+def discover_chunk_to_chunk_edges(
+    db: Session,
+    node_id: UUID,
+    settings: Settings,
+) -> int:
+    """Chunk-to-Chunk mode: connect semantically similar individual chunks across different notes."""
+    model = settings.gemini_embedding_model
+    chunk_rows = db.execute(
+        select(
+            NodeEmbedding.id,
+            NodeEmbedding.node_id,
+            NodeEmbedding.chunk_index,
+            NodeEmbedding.start_line,
+            NodeEmbedding.end_line,
+            NodeEmbedding.chunk_text,
+            NodeEmbedding.vector,
+        ).where(
+            NodeEmbedding.model == model,
+            NodeEmbedding.kind == "llm_chunk",
+        )
+    ).all()
+
+    if not chunk_rows:
+        return 0
+
+    my_chunks: list[ChunkVectorItem] = []
+    other_chunks: list[ChunkVectorItem] = []
+    for r in chunk_rows:
+        item = ChunkVectorItem(
+            embedding_id=int(r.id),
+            node_id=r.node_id,
+            chunk_index=int(r.chunk_index),
+            start_line=r.start_line,
+            end_line=r.end_line,
+            text=r.chunk_text or "",
+            vec=_to_unit_array(r.vector),
+        )
+        if item.node_id == node_id:
+            my_chunks.append(item)
+        else:
+            other_chunks.append(item)
+
+    if not my_chunks or not other_chunks:
+        return 0
+
+    existing_keys = _load_existing_ai_edge_keys(db, node_id)
+    my_matrix = np.vstack([c.vec for c in my_chunks])
+    other_matrix = np.vstack([c.vec for c in other_chunks])
+    sim_matrix = my_matrix @ other_matrix.T
+
+    created = 0
+    for i, my_chunk in enumerate(my_chunks):
+        scored = [
+            (other_chunks[j], min(1.0, max(0.0, float(sim_matrix[i, j]))))
+            for j in range(len(other_chunks))
+        ]
+        qualifying = [item for item in scored if item[1] >= settings.chunk_to_chunk_floor]
+        qualifying.sort(key=lambda item: (-item[1], item[0].embedding_id))
+
+        for other_chunk, sim in qualifying[: settings.chunk_to_chunk_top_k]:
+            lo_id = min(my_chunk.embedding_id, other_chunk.embedding_id)
+            hi_id = max(my_chunk.embedding_id, other_chunk.embedding_id)
+            axis_key = f"{lo_id}:{hi_id}"
+
+            src, _ = canonical_pair(my_chunk.node_id, other_chunk.node_id)
+            chunk_src = my_chunk if src == my_chunk.node_id else other_chunk
+            chunk_dst = other_chunk if src == my_chunk.node_id else my_chunk
+
+            if _insert_ai_edge(
+                db=db,
+                existing_keys=existing_keys,
+                first_id=my_chunk.node_id,
+                second_id=other_chunk.node_id,
+                discovery_mode="chunk_to_chunk",
+                axis_key=axis_key,
+                similarity=sim,
+                evidence={
+                    "chunk_source": {
+                        "text": chunk_src.text,
+                        "start_line": chunk_src.start_line,
+                        "end_line": chunk_src.end_line,
+                    },
+                    "chunk_target": {
+                        "text": chunk_dst.text,
+                        "start_line": chunk_dst.start_line,
+                        "end_line": chunk_dst.end_line,
+                    },
+                },
+                first_chunk_id=my_chunk.embedding_id,
+                second_chunk_id=other_chunk.embedding_id,
+            ):
+                created += 1
+
+    db.commit()
+    return created
+
+
 def discover_all_modes(db: Session, node_id: UUID, settings: Settings) -> int:
-    """Run all three discovery modes (whole, whole_on_axes, chunk_on_axes) for a node."""
+    """Run all active discovery modes: whole, whole_on_axes (Notes view) and chunk_to_chunk (Chunks view)."""
     whole_created = discover_suggested_edges(
         db=db,
         node_id=node_id,
@@ -379,7 +433,8 @@ def discover_all_modes(db: Session, node_id: UUID, settings: Settings) -> int:
         top_k=settings.similarity_top_k,
     )
     axis_created = discover_axis_edges_for_node(db=db, node_id=node_id, settings=settings)
-    return whole_created + axis_created
+    chunk_created = discover_chunk_to_chunk_edges(db=db, node_id=node_id, settings=settings)
+    return whole_created + axis_created + chunk_created
 
 
 def process_node_embedding(node_id: UUID) -> None:

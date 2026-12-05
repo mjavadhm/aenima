@@ -20,6 +20,7 @@ from app.services.discovery import (
     canonical_pair,
     compute_node_similarities,
     discover_axis_edges_for_node,
+    discover_chunk_to_chunk_edges,
     discover_suggested_edges,
 )
 from app.services.embeddings import normalize_vector, split_into_paragraph_chunks
@@ -242,7 +243,7 @@ def test_build_deduplicated_axes_avoids_self_absorption_and_merges_cross_note() 
     assert [m[0].embedding_id for m in axes[1].members] == [2, 3]
 
 
-def test_discover_axis_edges_creates_both_whole_and_chunk_axis_edges() -> None:
+def test_discover_axis_edges_creates_whole_on_axes_edges() -> None:
     n1 = UUID("00000000-0000-0000-0000-000000000001")
     n2 = UUID("00000000-0000-0000-0000-000000000002")
 
@@ -265,16 +266,12 @@ def test_discover_axis_edges_creates_both_whole_and_chunk_axis_edges() -> None:
     settings = Settings(
         axis_dedup_threshold=0.78,
         axis_whole_floor=0.68,
-        axis_chunk_floor=0.68,
     )
     created = discover_axis_edges_for_node(mock_db, n2, settings)
-    assert created == 2
+    assert created == 1
     added = [c.args[0] for c in mock_db.add.call_args_list]
-    modes = {e.discovery_mode for e in added}
-    assert modes == {"whole_on_axes", "chunk_on_axes"}
-    chunk_edge = next(e for e in added if e.discovery_mode == "chunk_on_axes")
-    assert chunk_edge.evidence["chunk_source"]["text"] == "پاراگراف الف"
-    assert chunk_edge.evidence["chunk_target"]["text"] == "پاراگراف ب"
+    assert added[0].discovery_mode == "whole_on_axes"
+    assert added[0].evidence["axis_text"] == "پاراگراف الف"
 
 
 def test_discover_axis_edges_uses_hub_star_topology() -> None:
@@ -289,8 +286,6 @@ def test_discover_axis_edges_uses_hub_star_topology() -> None:
     ]
     chunk_rows = [
         SimpleNamespace(id=10, node_id=n1, chunk_index=0, start_line=0, end_line=1, chunk_text="محور اول", vector=[1.0, 0.0, 0.0]),
-        SimpleNamespace(id=11, node_id=n2, chunk_index=0, start_line=0, end_line=1, chunk_text="مشابه دوم", vector=[0.90, 0.43589, 0.0]),
-        SimpleNamespace(id=12, node_id=n3, chunk_index=0, start_line=0, end_line=1, chunk_text="مشابه سوم", vector=[0.85, 0.52678, 0.0]),
     ]
 
     mock_db = MagicMock()
@@ -303,19 +298,15 @@ def test_discover_axis_edges_uses_hub_star_topology() -> None:
     settings = Settings(
         axis_dedup_threshold=0.78,
         axis_whole_floor=0.74,
-        axis_chunk_floor=0.74,
         max_suggested_edges_per_pair=5,
     )
     created = discover_axis_edges_for_node(mock_db, n1, settings)
-    # 3 notes on 1 axis => k - 1 = 2 edges per mode (hub n1 -> n2, n1 -> n3), not 3 clique edges
-    assert created == 4
+    assert created == 2
     added = [c.args[0] for c in mock_db.add.call_args_list]
     pairs_by_mode = {(e.discovery_mode, e.source_id, e.target_id) for e in added}
     assert pairs_by_mode == {
         ("whole_on_axes", n1, n2),
         ("whole_on_axes", n1, n3),
-        ("chunk_on_axes", n1, n2),
-        ("chunk_on_axes", n1, n3),
     }
 
     # Calling again for non-hub n2 must NOT connect n2 <-> n3
@@ -323,10 +314,7 @@ def test_discover_axis_edges_uses_hub_star_topology() -> None:
     mock_db_n2.execute.return_value.all.side_effect = [
         whole_rows,
         chunk_rows,
-        [
-            (n1, n2, "whole_on_axes", "10"),
-            (n1, n2, "chunk_on_axes", "10"),
-        ],
+        [(n1, n2, "whole_on_axes", "10")],
     ]
     assert discover_axis_edges_for_node(mock_db_n2, n2, settings) == 0
 
@@ -335,31 +323,58 @@ def test_discover_axis_edges_caps_parallel_edges_per_pair() -> None:
     n1 = UUID("00000000-0000-0000-0000-000000000001")
     n2 = UUID("00000000-0000-0000-0000-000000000002")
 
+    # Notes align strongly across 3 distinct axes, capped at max_suggested_edges_per_pair=2
+    whole_rows = [
+        (n1, [0.6, 0.6, 0.52915]),
+        (n2, [0.6, 0.6, 0.52915]),
+    ]
     chunk_rows = [
-        SimpleNamespace(id=10, node_id=n1, chunk_index=0, start_line=0, end_line=1, chunk_text="الف", vector=[1.0, 0.0, 0.0, 0.0]),
-        SimpleNamespace(id=11, node_id=n1, chunk_index=1, start_line=1, end_line=2, chunk_text="ب", vector=[0.0, 1.0, 0.0, 0.0]),
-        SimpleNamespace(id=12, node_id=n1, chunk_index=2, start_line=2, end_line=3, chunk_text="ج", vector=[0.0, 0.0, 1.0, 0.0]),
-        SimpleNamespace(id=20, node_id=n2, chunk_index=0, start_line=0, end_line=1, chunk_text="الف۲", vector=[0.88, 0.0, 0.0, 0.47497]),
-        SimpleNamespace(id=21, node_id=n2, chunk_index=1, start_line=1, end_line=2, chunk_text="ب۲", vector=[0.0, 0.98, 0.0, 0.19900]),
-        SimpleNamespace(id=22, node_id=n2, chunk_index=2, start_line=2, end_line=3, chunk_text="ج۲", vector=[0.0, 0.0, 0.93, 0.36756]),
+        SimpleNamespace(id=10, node_id=n1, chunk_index=0, start_line=0, end_line=1, chunk_text="الف", vector=[0.6, 0.8, 0.0]),
+        SimpleNamespace(id=11, node_id=n1, chunk_index=1, start_line=1, end_line=2, chunk_text="ب", vector=[0.85, 0.35, 0.39]),
+        SimpleNamespace(id=12, node_id=n1, chunk_index=2, start_line=2, end_line=3, chunk_text="ج", vector=[0.2, 0.95, 0.24]),
     ]
 
     mock_db = MagicMock()
     mock_db.execute.return_value.all.side_effect = [
-        [],  # whole_rows
+        whole_rows,
         chunk_rows,
         [],  # existing AI edge keys
     ]
 
     settings = Settings(
-        axis_dedup_threshold=0.78,
+        axis_dedup_threshold=0.95,
         axis_whole_floor=0.74,
-        axis_chunk_floor=0.74,
         max_suggested_edges_per_pair=2,
     )
     created = discover_axis_edges_for_node(mock_db, n2, settings)
     assert created == 2
+
+
+def test_discover_chunk_to_chunk_edges_connects_specific_chunks() -> None:
+    n1 = UUID("00000000-0000-0000-0000-000000000001")
+    n2 = UUID("00000000-0000-0000-0000-000000000002")
+
+    chunk_rows = [
+        SimpleNamespace(id=101, node_id=n1, chunk_index=0, start_line=0, end_line=2, chunk_text="خاطره مدرسه", vector=[1.0, 0.0, 0.0]),
+        SimpleNamespace(id=102, node_id=n1, chunk_index=1, start_line=3, end_line=5, chunk_text="استرس کار", vector=[0.0, 1.0, 0.0]),
+        SimpleNamespace(id=201, node_id=n2, chunk_index=0, start_line=0, end_line=2, chunk_text="معلم قدیمی", vector=[0.95, 0.31225, 0.0]),
+        SimpleNamespace(id=202, node_id=n2, chunk_index=1, start_line=3, end_line=4, chunk_text="بی‌خوابی پروژه", vector=[0.0, 0.90, 0.43589]),
+    ]
+
+    mock_db = MagicMock()
+    mock_db.execute.return_value.all.side_effect = [
+        chunk_rows,
+        [],  # existing AI edge keys
+    ]
+
+    settings = Settings(chunk_to_chunk_floor=0.72, chunk_to_chunk_top_k=5)
+    created = discover_chunk_to_chunk_edges(mock_db, n2, settings)
+    assert created == 2
     added = [c.args[0] for c in mock_db.add.call_args_list]
-    sims = sorted((round(e.similarity, 2) for e in added), reverse=True)
-    assert sims == [0.98, 0.93]
+    assert all(e.discovery_mode == "chunk_to_chunk" for e in added)
+    chunk_pairs = {(e.source_chunk_id, e.target_chunk_id, e.axis_key) for e in added}
+    assert chunk_pairs == {
+        (101, 201, "101:201"),
+        (102, 202, "102:202"),
+    }
 
