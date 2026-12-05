@@ -22,6 +22,7 @@ interface GraphLensBarProps {
   onChangeFilters: (next: GraphFilterState) => void;
   onResetFilters: () => void;
   onOpenDimensionManager: () => void;
+  embedded?: boolean;
 }
 
 const STATUS_OPTIONS: Array<{ value: GraphStatusFilter; label: string }> = [
@@ -49,8 +50,10 @@ export function GraphLensBar({
   onChangeFilters,
   onResetFilters,
   onOpenDimensionManager,
+  embedded = false,
 }: GraphLensBarProps) {
   const [expanded, setExpanded] = useState(false);
+  const showDrawer = embedded || expanded;
   const [fromSelection, setFromSelection] = useState<JalaliSelection>(() =>
     buildJalaliSelection(undefined, "day")
   );
@@ -123,25 +126,27 @@ export function GraphLensBar({
   };
 
   return (
-    <div className="lens-layer">
-      <div className="lens-trigger-row">
-        <button
-          type="button"
-          className={`filter-pill ${expanded || activeCount > 0 ? "is-active" : ""}`}
-          aria-expanded={expanded}
-          onClick={() => setExpanded((prev) => !prev)}
-        >
-          لنزها{activeCount > 0 ? ` (${toPersianDigits(activeCount)})` : ""}
-        </button>
-
-        {activeCount > 0 && (
-          <button type="button" className="ghost-btn lens-clear-btn" onClick={onResetFilters}>
-            پاک‌کردن لنزها
+    <div className={embedded ? "lens-embedded" : "lens-layer"}>
+      {!embedded && (
+        <div className="lens-trigger-row">
+          <button
+            type="button"
+            className={`filter-pill ${expanded || activeCount > 0 ? "is-active" : ""}`}
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            لنزها{activeCount > 0 ? ` (${toPersianDigits(activeCount)})` : ""}
           </button>
-        )}
-      </div>
 
-      {filters.focusNodeId && (
+          {activeCount > 0 && (
+            <button type="button" className="ghost-btn lens-clear-btn" onClick={onResetFilters}>
+              پاک‌کردن لنزها
+            </button>
+          )}
+        </div>
+      )}
+
+      {!embedded && filters.focusNodeId && (
         <div className="focus-banner" role="region" aria-label="حالت تمرکز">
           <div className="focus-banner-info">
             <span className="focus-badge">تمرکز</span>
@@ -175,7 +180,7 @@ export function GraphLensBar({
         </div>
       )}
 
-      {expanded && (
+      {showDrawer && (
         <section className="lens-drawer" aria-label="فیلترها و لنزهای گراف">
           <div className="lens-group">
             <span className="lens-heading">وضعیت پیوندها</span>
