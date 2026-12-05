@@ -1,5 +1,11 @@
 import type {
+  ConceptDetailItem,
   ConceptItem,
+  ConceptMergePayload,
+  ConceptMergeResponse,
+  ConceptSplitPayload,
+  ConceptSplitResponse,
+  ConceptUpdatePayload,
   CreateEdgePayload,
   CreateNotePayload,
   DimensionItem,
@@ -12,7 +18,11 @@ import type {
   HealthResponse,
   NoteDetailItem,
   NoteItem,
+  SearchMode,
+  SearchResponse,
   SyncEmbeddingsResponse,
+  TimelineGranularity,
+  TimelineResponse,
   UpdateEdgePayload,
   UpdateNotePayload,
 } from "../types";
@@ -187,6 +197,124 @@ export async function deleteDimension(dimensionId: number): Promise<void> {
 
 export function fetchConcepts(): Promise<ConceptItem[]> {
   return requestJson<ConceptItem[]>("/api/concepts");
+}
+
+export function fetchConceptDetail(conceptId: string): Promise<ConceptDetailItem> {
+  return requestJson<ConceptDetailItem>(`/api/concepts/${conceptId}`);
+}
+
+export async function createConcept(payload: {
+  name: string;
+  dimension_id?: number | null;
+  description?: string | null;
+}): Promise<ConceptItem> {
+  const created = await requestJson<ConceptItem>("/api/concepts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  notifyWorkspaceChanged("concept-created");
+  return created;
+}
+
+export async function updateConcept(
+  conceptId: string,
+  payload: ConceptUpdatePayload
+): Promise<ConceptItem> {
+  const updated = await requestJson<ConceptItem>(`/api/concepts/${conceptId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+  notifyWorkspaceChanged("concept-updated");
+  return updated;
+}
+
+export async function deleteConcept(conceptId: string): Promise<void> {
+  await requestJson<void>(`/api/concepts/${conceptId}`, {
+    method: "DELETE",
+  });
+  notifyWorkspaceChanged("concept-deleted");
+}
+
+export async function mergeConcepts(payload: ConceptMergePayload): Promise<ConceptMergeResponse> {
+  const res = await requestJson<ConceptMergeResponse>("/api/concepts/merge", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  notifyWorkspaceChanged("concepts-merged");
+  return res;
+}
+
+export async function splitConcept(payload: ConceptSplitPayload): Promise<ConceptSplitResponse> {
+  const res = await requestJson<ConceptSplitResponse>("/api/concepts/split", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  notifyWorkspaceChanged("concept-split");
+  return res;
+}
+
+export function searchNotes(options: {
+  q: string;
+  mode?: SearchMode;
+  exceptionOnly?: boolean;
+  dimensionIds?: number[];
+  conceptIds?: string[];
+  fromOccurred?: string | null;
+  toOccurred?: string | null;
+  limit?: number;
+}): Promise<SearchResponse> {
+  const params = new URLSearchParams({
+    q: options.q,
+    mode: options.mode ?? "hybrid",
+  });
+  if (options.exceptionOnly) {
+    params.set("exception_only", "true");
+  }
+  for (const dimId of options.dimensionIds ?? []) {
+    params.append("dimension_ids", String(dimId));
+  }
+  for (const cid of options.conceptIds ?? []) {
+    params.append("concept_ids", cid);
+  }
+  if (options.fromOccurred) {
+    params.set("from_occurred", options.fromOccurred);
+  }
+  if (options.toOccurred) {
+    params.set("to_occurred", options.toOccurred);
+  }
+  if (options.limit) {
+    params.set("limit", String(options.limit));
+  }
+  return requestJson<SearchResponse>(`/api/search?${params.toString()}`);
+}
+
+export function fetchTimeline(options?: {
+  granularity?: TimelineGranularity;
+  fromOccurred?: string | null;
+  toOccurred?: string | null;
+  dimensionId?: number | null;
+  conceptId?: string | null;
+  exceptionOnly?: boolean;
+}): Promise<TimelineResponse> {
+  const params = new URLSearchParams({
+    granularity: options?.granularity ?? "month",
+  });
+  if (options?.fromOccurred) {
+    params.set("from_occurred", options.fromOccurred);
+  }
+  if (options?.toOccurred) {
+    params.set("to_occurred", options.toOccurred);
+  }
+  if (options?.dimensionId !== undefined && options.dimensionId !== null) {
+    params.set("dimension_id", String(options.dimensionId));
+  }
+  if (options?.conceptId) {
+    params.set("concept_id", options.conceptId);
+  }
+  if (options?.exceptionOnly) {
+    params.set("exception_only", "true");
+  }
+  return requestJson<TimelineResponse>(`/api/dashboard/timeline?${params.toString()}`);
 }
 
 export async function createManualEdge(payload: CreateEdgePayload): Promise<GraphEdge> {

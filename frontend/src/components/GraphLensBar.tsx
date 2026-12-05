@@ -8,6 +8,7 @@ import type {
   GraphStatusFilter,
   GraphViewMode,
 } from "../types";
+import { AppLink } from "./AppLink";
 import {
   JalaliDateFields,
   type JalaliSelection,
@@ -257,7 +258,12 @@ export function GraphLensBar({
               </div>
 
               <div className="lens-group">
-                <span className="lens-heading">مفاهیم</span>
+                <div className="lens-heading-row">
+                  <span className="lens-heading">مفاهیم</span>
+                  <AppLink to="/concepts" className="ghost-btn">
+                    مدیریت مفاهیم
+                  </AppLink>
+                </div>
                 {concepts.length > 0 ? (
                   <div className="lens-chips">
                     {concepts.map((concept) => {

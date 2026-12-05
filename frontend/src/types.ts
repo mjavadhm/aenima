@@ -207,3 +207,148 @@ export interface SyncEmbeddingsResponse {
   succeeded: number;
   failed: number;
 }
+
+export type SearchMode = "lexical" | "semantic" | "hybrid";
+export type TimelineGranularity = "month" | "week";
+
+export interface SearchMatchedChunk {
+  chunk_id: number;
+  chunk_index: number;
+  start_line: number | null;
+  end_line: number | null;
+  text: string;
+  similarity: number;
+}
+
+export interface SearchResultItem {
+  node: GraphNode;
+  score: number;
+  lexical_score: number;
+  semantic_score: number;
+  match_type: "lexical" | "semantic" | "both";
+  matched_fields: string[];
+  matched_snippet: string;
+  matched_chunk: SearchMatchedChunk | null;
+  concept_names: string[];
+  dimension_names: string[];
+}
+
+export interface SearchResponse {
+  query: string;
+  mode: SearchMode;
+  semantic_used: boolean;
+  semantic_error: string | null;
+  total: number;
+  results: SearchResultItem[];
+}
+
+export interface ConceptUpdatePayload {
+  name?: string;
+  dimension_id?: number | null;
+  clear_dimension?: boolean;
+  description?: string | null;
+}
+
+export interface ConceptMergePayload {
+  source_concept_id: string;
+  target_concept_id: string;
+}
+
+export interface ConceptSplitPayload {
+  source_concept_id: string;
+  edge_ids: string[];
+  target_concept_id?: string | null;
+  new_name?: string | null;
+  dimension_id?: number | null;
+  description?: string | null;
+}
+
+export interface ConceptEdgeNodeBrief {
+  id: string;
+  title: string | null;
+  label: string;
+  occurred_at: string;
+  occurred_precision: OccurredPrecision;
+  is_exception: boolean;
+}
+
+export interface ConceptEdgeDetailItem {
+  edge: GraphEdge;
+  source: ConceptEdgeNodeBrief;
+  target: ConceptEdgeNodeBrief;
+}
+
+export interface ConceptDetailItem {
+  concept: ConceptItem;
+  dimension_name: string | null;
+  dimension_color: string | null;
+  edges: ConceptEdgeDetailItem[];
+  exception_nodes: ConceptEdgeNodeBrief[];
+}
+
+export interface ConceptMergeResponse {
+  target: ConceptItem;
+  moved_edges: number;
+  deleted_concept_id: string;
+}
+
+export interface ConceptSplitResponse {
+  source: ConceptItem;
+  target: ConceptItem;
+  moved_edges: number;
+}
+
+export interface TimelineBreakdownItem {
+  id: string;
+  name: string;
+  color: string | null;
+  count: number;
+}
+
+export interface TimelineBucket {
+  period_key: string;
+  label: string;
+  start_at: string;
+  end_at: string;
+  note_count: number;
+  exception_count: number;
+  accepted_edge_count: number;
+  dimensions: TimelineBreakdownItem[];
+  concepts: TimelineBreakdownItem[];
+}
+
+export interface TimelineConceptTrend {
+  id: string;
+  name: string;
+  dimension_id: number | null;
+  dimension_name: string | null;
+  dimension_color: string | null;
+  count: number;
+  exception_count: number;
+}
+
+export interface TimelineExceptionNote {
+  id: string;
+  title: string | null;
+  label: string;
+  excerpt: string;
+  occurred_at: string;
+  occurred_precision: OccurredPrecision;
+  impact: number | null;
+  concept_names: string[];
+}
+
+export interface TimelineSummary {
+  total_notes: number;
+  exception_notes: number;
+  accepted_edges: number;
+  active_concepts: number;
+  granularity: TimelineGranularity;
+}
+
+export interface TimelineResponse {
+  summary: TimelineSummary;
+  buckets: TimelineBucket[];
+  top_concepts: TimelineConceptTrend[];
+  exception_notes: TimelineExceptionNote[];
+}

@@ -3,13 +3,19 @@ import { createDimension, deleteDimension, updateDimension } from "../lib/api";
 import { toPersianDigits } from "../lib/jalali";
 import { DIMENSION_SWATCH_COLORS } from "../lib/palette";
 import type { DimensionItem } from "../types";
+import { AppLink } from "./AppLink";
 
 interface DimensionManagerPanelProps {
   dimensions: DimensionItem[];
+  conceptCount?: number;
   onChanged: () => Promise<void>;
 }
 
-export function DimensionManagerPanel({ dimensions, onChanged }: DimensionManagerPanelProps) {
+export function DimensionManagerPanel({
+  dimensions,
+  conceptCount = 0,
+  onChanged,
+}: DimensionManagerPanelProps) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editName, setEditName] = useState("");
   const [editColor, setEditColor] = useState("#3B82F6");
@@ -80,6 +86,15 @@ export function DimensionManagerPanel({ dimensions, onChanged }: DimensionManage
 
   return (
     <div className="dim-manager-panel">
+      <div className="taxonomy-subnav">
+        <AppLink to="/dimensions" className="filter-pill is-active">
+          ابعاد ({toPersianDigits(dimensions.length)})
+        </AppLink>
+        <AppLink to="/concepts" className="filter-pill">
+          مفاهیم ({toPersianDigits(conceptCount)})
+        </AppLink>
+      </div>
+
       <p className="modal-hint">
         با تغییر نام یا رنگ هر بُعد، خط‌های معنادار روی گراف فوراً به‌روز می‌شوند. حذف بُعد خط‌های
         ثبت‌شده را پاک نمی‌کند و فقط جنس آن‌ها را خالی می‌گذارد.

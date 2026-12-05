@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppLink } from "./components/AppLink";
+import { ConceptManagerPanel } from "./components/ConceptManagerPanel";
 import { DimensionManagerModal } from "./components/DimensionManagerModal";
 import { DimensionManagerPanel } from "./components/DimensionManagerPanel";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { MindGraph } from "./components/MindGraph";
 import { NoteComposer } from "./components/NoteComposer";
 import { NoteListPanel } from "./components/NoteListPanel";
+import { SearchPanel } from "./components/SearchPanel";
+import { TimelinePanel } from "./components/TimelinePanel";
 import {
   fetchConcepts,
   fetchDimensions,
@@ -19,6 +22,7 @@ import {
 import { toPersianDigits } from "./lib/jalali";
 import {
   type DeskTab,
+  type GraphQueryOptions,
   buildArchiveHref,
   buildEdgeHref,
   buildGraphHref,
@@ -75,6 +79,32 @@ const DEFAULT_FILTERS: GraphFilterState = {
   focusDepth: 1,
 };
 
+function hasUrlLensParams(gq: GraphQueryOptions): boolean {
+  return Boolean(
+    (gq.status && gq.status !== "all") ||
+      (gq.dimensionIds && gq.dimensionIds.length > 0) ||
+      (gq.conceptIds && gq.conceptIds.length > 0) ||
+      gq.filterLogic === "and" ||
+      gq.fromOccurred ||
+      gq.toOccurred ||
+      gq.exceptionOnly ||
+      gq.hideIsolated
+  );
+}
+
+function lensFromGraphQuery(gq: GraphQueryOptions): Omit<GraphFilterState, "focusNodeId" | "focusDepth"> {
+  return {
+    status: gq.status ?? "all",
+    dimensionIds: gq.dimensionIds ?? [],
+    conceptIds: gq.conceptIds ?? [],
+    filterLogic: gq.filterLogic ?? "or",
+    fromOccurred: gq.fromOccurred ?? null,
+    toOccurred: gq.toOccurred ?? null,
+    exceptionOnly: Boolean(gq.exceptionOnly),
+    hideIsolated: Boolean(gq.hideIsolated),
+  };
+}
+
 export function App() {
   const route = useAppRoute();
   const { viewMode, notesDiscoveryMode, focusNodeId, focusDepth, inspectNodeId, inspectEdgeId } =
@@ -92,16 +122,7 @@ export function App() {
   const [minSimilarity, setMinSimilarity] = useState(() => (viewMode === "chunks" ? 0.74 : 0.75));
   const discoveryMode: DiscoveryMode = viewMode === "chunks" ? "chunk_to_chunk" : notesDiscoveryMode;
   const [lensFilters, setLensFilters] = useState<Omit<GraphFilterState, "focusNodeId" | "focusDepth">>(
-    () => ({
-      status: DEFAULT_FILTERS.status,
-      dimensionIds: DEFAULT_FILTERS.dimensionIds,
-      conceptIds: DEFAULT_FILTERS.conceptIds,
-      filterLogic: DEFAULT_FILTERS.filterLogic,
-      fromOccurred: DEFAULT_FILTERS.fromOccurred,
-      toOccurred: DEFAULT_FILTERS.toOccurred,
-      exceptionOnly: DEFAULT_FILTERS.exceptionOnly,
-      hideIsolated: DEFAULT_FILTERS.hideIsolated,
-    })
+    () => lensFromGraphQuery(route.graphQuery)
   );
 
   const [lastDeskTab, setLastDeskTab] = useState<DeskTab>("write");
@@ -125,11 +146,34 @@ export function App() {
     }
   }, [viewMode]);
 
+  // Apply URL lens query params when arriving on a deep-linked Graph URL (e.g. from Timeline/Concepts)
+  const hadUrlLensRef = useRef(hasUrlLensParams(route.graphQuery));
   useEffect(() => {
-    if (route.page === "write" || route.page === "archive" || route.page === "dimensions") {
+    if (route.page !== "graph") return;
+    const hasNow = hasUrlLensParams(route.graphQuery);
+    if (hasNow) {
+      setLensFilters(lensFromGraphQuery(route.graphQuery));
+    } else if (hadUrlLensRef.current) {
+      // Navigating back in history from a filtered URL restores clean default lenses
+      setLensFilters(lensFromGraphQuery(route.graphQuery));
+    }
+    hadUrlLensRef.current = hasNow;
+  }, [route.page, route.graphQuery]);
+
+  useEffect(() => {
+    if (
+      route.page === "write" ||
+      route.page === "archive" ||
+      route.page === "search" ||
+      route.page === "timeline" ||
+      route.page === "dimensions" ||
+      route.page === "concepts"
+    ) {
       setLastDeskTab(route.page);
     } else if (route.page === "note") {
       setLastDeskTab("archive");
+    } else if (route.page === "concept") {
+      setLastDeskTab("concepts");
     }
   }, [route.page]);
 
@@ -157,9 +201,17 @@ export function App() {
       setDimensions(dimsData);
       setConcepts(conceptsData);
       setLensFilters((prev) => {
-        const validIds = new Set(dimsData.map((d) => d.id));
-        const pruned = prev.dimensionIds.filter((id) => validIds.has(id));
-        return pruned.length === prev.dimensionIds.length ? prev : { ...prev, dimensionIds: pruned };
+        const validDimIds = new Set(dimsData.map((d) => d.id));
+        const validConceptIds = new Set(conceptsData.map((c) => c.id));
+        const prunedDims = prev.dimensionIds.filter((id) => validDimIds.has(id));
+        const prunedConcepts = prev.conceptIds.filter((id) => validConceptIds.has(id));
+        if (
+          prunedDims.length === prev.dimensionIds.length &&
+          prunedConcepts.length === prev.conceptIds.length
+        ) {
+          return prev;
+        }
+        return { ...prev, dimensionIds: prunedDims, conceptIds: prunedConcepts };
       });
       setWorkspaceRevision((rev) => rev + 1);
       setError(null);
@@ -319,8 +371,19 @@ export function App() {
       title = "نگارش · Ænima";
     } else if (route.page === "archive") {
       title = route.archiveExceptionOnly ? "لحظه‌های استثنا · آرشیو · Ænima" : "آرشیو · Ænima";
+    } else if (route.page === "search") {
+      title = route.searchQuery.q
+        ? `جستجو: ${route.searchQuery.q} · Ænima`
+        : "جستجو · Ænima";
+    } else if (route.page === "timeline") {
+      title = "تایم‌لاین · Ænima";
     } else if (route.page === "dimensions") {
       title = "ابعاد ارتباط · Ænima";
+    } else if (route.page === "concepts") {
+      title = "مفاهیم · Ænima";
+    } else if (route.page === "concept") {
+      const cName = concepts.find((c) => c.id === route.conceptId)?.name ?? "مفهوم";
+      title = `${cName} · مفاهیم · Ænima`;
     } else if (route.page === "note") {
       const label = selectedNode?.title || selectedNode?.label || "نوشته";
       title = `${label} · Ænima`;
@@ -337,7 +400,17 @@ export function App() {
       title = "گراف · Ænima";
     }
     document.title = title;
-  }, [route.page, route.archiveExceptionOnly, inspectNodeId, inspectEdgeId, selectedNode, viewMode]);
+  }, [
+    route.page,
+    route.archiveExceptionOnly,
+    route.searchQuery.q,
+    route.conceptId,
+    concepts,
+    inspectNodeId,
+    inspectEdgeId,
+    selectedNode,
+    viewMode,
+  ]);
 
   const handleChangeDiscoveryMode = useCallback(
     (mode: DiscoveryMode) => {
@@ -360,6 +433,7 @@ export function App() {
     (nextView: GraphViewMode) => {
       navigateTo(
         buildGraphHref({
+          ...route.graphQuery,
           viewMode: nextView,
           notesDiscoveryMode,
           focusNodeId: null,
@@ -369,12 +443,12 @@ export function App() {
         })
       );
     },
-    [notesDiscoveryMode]
+    [route.graphQuery, notesDiscoveryMode]
   );
 
   const handleChangeFilters = useCallback(
     (next: GraphFilterState) => {
-      setLensFilters({
+      const nextLens = {
         status: next.status,
         dimensionIds: next.dimensionIds,
         conceptIds: next.conceptIds,
@@ -383,14 +457,13 @@ export function App() {
         toOccurred: next.toOccurred,
         exceptionOnly: next.exceptionOnly,
         hideIsolated: next.hideIsolated,
-      });
-      if (
-        next.focusNodeId !== focusNodeId ||
-        next.focusDepth !== focusDepth
-      ) {
+      };
+      setLensFilters(nextLens);
+      if (route.page === "graph") {
         navigateTo(
           buildGraphHref({
             ...route.graphQuery,
+            ...nextLens,
             focusNodeId: next.focusNodeId,
             focusDepth: next.focusDepth,
           }),
@@ -398,7 +471,7 @@ export function App() {
         );
       }
     },
-    [focusNodeId, focusDepth, route.graphQuery]
+    [route.page, route.graphQuery]
   );
 
   const handleSelectNode = useCallback(
@@ -491,6 +564,7 @@ export function App() {
       const isSame = route.page === "graph" && focusNodeId === nodeId;
       navigateTo(
         buildGraphHref({
+          ...route.graphQuery,
           viewMode,
           notesDiscoveryMode,
           focusNodeId: isSame ? null : nodeId,
@@ -500,11 +574,11 @@ export function App() {
         })
       );
     },
-    [route.page, focusNodeId, viewMode, notesDiscoveryMode]
+    [route.page, route.graphQuery, focusNodeId, viewMode, notesDiscoveryMode]
   );
 
   const handleResetLenses = useCallback(() => {
-    setLensFilters({
+    const cleanLens = {
       status: DEFAULT_FILTERS.status,
       dimensionIds: DEFAULT_FILTERS.dimensionIds,
       conceptIds: DEFAULT_FILTERS.conceptIds,
@@ -513,8 +587,30 @@ export function App() {
       toOccurred: DEFAULT_FILTERS.toOccurred,
       exceptionOnly: DEFAULT_FILTERS.exceptionOnly,
       hideIsolated: DEFAULT_FILTERS.hideIsolated,
-    });
-  }, []);
+    };
+    setLensFilters(cleanLens);
+    if (route.page === "graph") {
+      navigateTo(
+        buildGraphHref({
+          viewMode,
+          notesDiscoveryMode,
+          focusNodeId,
+          focusDepth,
+          inspectNodeId,
+          inspectEdgeId,
+        }),
+        { replace: true }
+      );
+    }
+  }, [
+    route.page,
+    viewMode,
+    notesDiscoveryMode,
+    focusNodeId,
+    focusDepth,
+    inspectNodeId,
+    inspectEdgeId,
+  ]);
 
   const focusNodeLabel = useMemo(() => {
     if (!effectiveFilters.focusNodeId) return null;
@@ -543,14 +639,22 @@ export function App() {
   const hasSystemNotice = Boolean(error) || (!loading && !isConnected) || missingEmbeddings > 0;
 
   const currentDeskTab: DeskTab =
-    route.page === "write" || route.page === "archive" || route.page === "dimensions"
+    route.page === "write" ||
+    route.page === "archive" ||
+    route.page === "search" ||
+    route.page === "timeline" ||
+    route.page === "dimensions" ||
+    route.page === "concepts"
       ? route.page
-      : lastDeskTab;
+      : route.page === "concept"
+        ? "concepts"
+        : lastDeskTab;
 
   const inspectorEdges =
     route.page === "note" && standaloneNoteDetail ? standaloneNoteDetail.edges : visibleEdges;
 
   const activeGraphHref = buildGraphHref({
+    ...lensFilters,
     viewMode,
     notesDiscoveryMode,
     focusNodeId,
@@ -699,13 +803,25 @@ export function App() {
               to={buildArchiveHref(route.archiveExceptionOnly)}
               className={`desk-tab ${(currentDeskTab === "archive" && !isInspecting) || route.page === "note" ? "is-active" : ""}`}
             >
-              آرشیو ({toPersianDigits(notes.length)})
+              آرشیو
+            </AppLink>
+            <AppLink
+              to="/search"
+              className={`desk-tab ${currentDeskTab === "search" && !isInspecting ? "is-active" : ""}`}
+            >
+              جستجو
+            </AppLink>
+            <AppLink
+              to="/timeline"
+              className={`desk-tab ${currentDeskTab === "timeline" && !isInspecting ? "is-active" : ""}`}
+            >
+              تایم‌لاین
             </AppLink>
             <AppLink
               to="/dimensions"
-              className={`desk-tab ${currentDeskTab === "dimensions" && !isInspecting ? "is-active" : ""}`}
+              className={`desk-tab ${(currentDeskTab === "dimensions" || currentDeskTab === "concepts") && !isInspecting ? "is-active" : ""}`}
             >
-              ابعاد ({toPersianDigits(dimensions.length)})
+              ساختار
             </AppLink>
           </nav>
 
@@ -723,15 +839,60 @@ export function App() {
               ) : currentDeskTab === "archive" ? (
                 <>
                   <div className="page-title-row">
-                    <h2 className="page-heading">آرشیو نوشته‌ها</h2>
-                    <span className="page-count-badge">
-                      {toPersianDigits(notes.length)} نوشته
-                    </span>
+                    <h2 className="page-heading">
+                      آرشیو نوشته‌ها ({toPersianDigits(notes.length)})
+                    </h2>
+                    <AppLink to="/dimensions" className="ghost-btn">
+                      ابعاد و مفاهیم
+                    </AppLink>
                   </div>
                   <NoteListPanel
                     notes={notes}
                     selectedNodeId={selectedNodeId}
                     exceptionOnly={route.archiveExceptionOnly}
+                  />
+                </>
+              ) : currentDeskTab === "search" ? (
+                <>
+                  <div className="page-title-row">
+                    <h2 className="page-heading">جستجوی ترکیبی</h2>
+                  </div>
+                  <SearchPanel
+                    dimensions={dimensions}
+                    concepts={concepts}
+                    initialQuery={route.searchQuery.q}
+                    initialMode={route.searchQuery.mode}
+                    initialExceptionOnly={route.searchQuery.exceptionOnly}
+                  />
+                </>
+              ) : currentDeskTab === "timeline" ? (
+                <>
+                  <div className="page-title-row">
+                    <h2 className="page-heading">تایم‌لاین و روندها</h2>
+                  </div>
+                  <TimelinePanel
+                    dimensions={dimensions}
+                    concepts={concepts}
+                    granularity={route.timelineQuery.granularity}
+                    dimensionId={route.timelineQuery.dimensionId}
+                    conceptId={route.timelineQuery.conceptId}
+                    exceptionOnly={route.timelineQuery.exceptionOnly}
+                    workspaceRevision={workspaceRevision}
+                  />
+                </>
+              ) : currentDeskTab === "concepts" ? (
+                <>
+                  <div className="page-title-row">
+                    <h2 className="page-heading">مفاهیم و تکامل الگوها</h2>
+                    <span className="page-count-badge">
+                      {toPersianDigits(concepts.length)} مفهوم
+                    </span>
+                  </div>
+                  <ConceptManagerPanel
+                    concepts={concepts}
+                    dimensions={dimensions}
+                    selectedConceptId={route.conceptId}
+                    onRefresh={loadWorkspace}
                   />
                 </>
               ) : (
@@ -742,7 +903,11 @@ export function App() {
                       {toPersianDigits(dimensions.length)} بُعد
                     </span>
                   </div>
-                  <DimensionManagerPanel dimensions={dimensions} onChanged={loadWorkspace} />
+                  <DimensionManagerPanel
+                    dimensions={dimensions}
+                    conceptCount={concepts.length}
+                    onChanged={loadWorkspace}
+                  />
                 </>
               )}
             </div>
@@ -790,7 +955,7 @@ export function App() {
       <nav className="bottom-nav" aria-label="ناوبری اصلی موبایل">
         <AppLink
           to={activeGraphHref}
-          className={`bottom-tab-btn ${route.page === "graph" ? "is-active" : ""}`}
+          className={`bottom-tab-btn ${route.page === "graph" || route.page === "edge" ? "is-active" : ""}`}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="6" cy="7" r="2.5" />
@@ -813,24 +978,44 @@ export function App() {
         </AppLink>
 
         <AppLink
+          to="/search"
+          className={`bottom-tab-btn ${route.page === "search" ? "is-active" : ""}`}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <span>جستجو</span>
+        </AppLink>
+
+        <AppLink
+          to="/timeline"
+          className={`bottom-tab-btn ${route.page === "timeline" ? "is-active" : ""}`}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 19V5" />
+            <path d="M4 19h16" />
+            <path d="M8 15v-4M13 15V7M18 15v-6" />
+          </svg>
+          <span>تایم‌لاین</span>
+        </AppLink>
+
+        <AppLink
           to={buildArchiveHref(route.archiveExceptionOnly)}
-          className={`bottom-tab-btn ${route.page === "archive" || route.page === "note" ? "is-active" : ""}`}
+          className={`bottom-tab-btn ${
+            route.page === "archive" ||
+            route.page === "note" ||
+            route.page === "dimensions" ||
+            route.page === "concepts" ||
+            route.page === "concept"
+              ? "is-active"
+              : ""
+          }`}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 6h16M4 12h16M4 18h10" />
           </svg>
           <span>آرشیو</span>
-        </AppLink>
-
-        <AppLink
-          to="/dimensions"
-          className={`bottom-tab-btn ${route.page === "dimensions" ? "is-active" : ""}`}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="9" cy="9" r="3.5" />
-            <circle cx="15" cy="15" r="3.5" />
-          </svg>
-          <span>ابعاد</span>
         </AppLink>
       </nav>
 

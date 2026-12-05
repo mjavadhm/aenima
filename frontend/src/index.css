@@ -150,13 +150,14 @@ body,
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
-  padding: 0.75rem 0.65rem;
+  padding: 0.72rem 0.35rem;
   font-family: var(--font-fa);
-  font-size: 0.88rem;
+  font-size: 0.82rem;
   font-weight: 500;
   color: var(--ash);
   text-decoration: none;
   text-align: center;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 0.16s ease, border-color 0.16s ease;
 }
@@ -1252,6 +1253,9 @@ textarea:focus-visible {
 
 .mode-btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   border-left: 1px solid var(--ink-line);
   background: transparent;
@@ -1259,7 +1263,14 @@ textarea:focus-visible {
   font-family: var(--font-fa);
   font-size: 0.78rem;
   color: var(--ash);
+  text-decoration: none;
   cursor: pointer;
+}
+
+.mode-switch-three {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: 100%;
 }
 
 .mode-btn:last-child {
@@ -1627,7 +1638,7 @@ textarea:focus-visible {
     backdrop-filter: blur(14px);
     border-top: 1px solid var(--ink-line);
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
   }
 
   .bottom-tab-btn {
@@ -1636,7 +1647,7 @@ textarea:focus-visible {
     background: transparent;
     color: var(--ash);
     font-family: var(--font-fa);
-    font-size: 0.74rem;
+    font-size: 0.7rem;
     text-decoration: none;
     display: flex;
     flex-direction: column;
@@ -1645,7 +1656,7 @@ textarea:focus-visible {
     gap: 0.22rem;
     cursor: pointer;
     position: relative;
-    padding: 0.35rem 0.2rem;
+    padding: 0.35rem 0.12rem;
     transition: color 0.16s ease;
   }
 
@@ -1699,5 +1710,290 @@ textarea:focus-visible {
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+}
+
+/* Slice 4 — Search, Concept Evolution, and Timeline */
+.taxonomy-subnav {
+  display: flex;
+  gap: 0.45rem;
+  margin-bottom: 0.35rem;
+}
+
+.search-panel,
+.concept-manager-panel,
+.concept-detail-stack,
+.timeline-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.search-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.search-input-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+
+.search-input-row .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-submit-btn {
+  flex-shrink: 0;
+  padding-inline: 1rem;
+}
+
+.search-filters-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.compact-select {
+  width: auto;
+  min-width: 118px;
+  font-size: 0.8rem;
+  padding: 0.32rem 0.6rem;
+  border-radius: 999px;
+}
+
+.search-meta-bar {
+  font-size: 0.78rem;
+  color: var(--ash);
+}
+
+.search-results-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.search-result-card {
+  padding: 0.85rem 0.95rem;
+  border: 1px solid var(--ink-line);
+  border-radius: 12px;
+  background-color: var(--ink-ground);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.search-result-head,
+.search-result-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.search-chunk-hit {
+  padding: 0.55rem 0.7rem;
+  border-right: 2px solid var(--neon-line);
+  background-color: rgba(192, 132, 252, 0.05);
+  border-radius: 0 8px 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.concept-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--ink-line);
+}
+
+.concept-title-line {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.concept-action-card {
+  padding: 0.85rem 0.95rem;
+  border: 1px solid var(--ink-line);
+  border-radius: 12px;
+  background-color: var(--ink-ground);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.compact-textarea {
+  min-height: 78px;
+}
+
+.concept-edge-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.35rem;
+}
+
+.concept-edge-row .connection-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.concept-split-check {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 0.35rem;
+  cursor: pointer;
+}
+
+.concept-split-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--neon);
+}
+
+.timeline-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.timeline-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.kpi-card {
+  padding: 0.65rem 0.45rem;
+  border: 1px solid var(--ink-line);
+  border-radius: 10px;
+  background-color: var(--ink-ground);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+}
+
+.kpi-value {
+  font-size: 1.08rem;
+  font-weight: 600;
+  color: var(--bone);
+  line-height: 1.2;
+}
+
+.kpi-amber {
+  color: var(--amber);
+}
+
+.kpi-neon {
+  color: var(--neon);
+}
+
+.kpi-label {
+  font-size: 0.73rem;
+  color: var(--ash);
+}
+
+.timeline-chart-card {
+  padding: 0.85rem;
+  border: 1px solid var(--ink-line);
+  border-radius: 12px;
+  background-color: var(--ink-ground);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.timeline-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  font-size: 0.75rem;
+  color: var(--ash);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.swatch-note {
+  background-color: rgba(244, 244, 245, 0.78);
+}
+
+.swatch-exc {
+  background-color: var(--amber);
+}
+
+.swatch-edge {
+  background-color: var(--neon);
+}
+
+.timeline-svg-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.timeline-svg {
+  width: 100%;
+  min-width: 300px;
+  height: auto;
+  display: block;
+}
+
+.timeline-bucket-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.timeline-bucket-card {
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--ink-line);
+  border-radius: 12px;
+  background-color: var(--ink-ground);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.timeline-bucket-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.timeline-tags-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+@media (max-width: 480px) {
+  .timeline-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
