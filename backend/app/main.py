@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.base import get_db
 from app.db.models import Concept, Dimension, Edge, Node, NodeEmbedding
-from app.routers import concepts, dimensions, edges, graph, notes
+from app.routers import concepts, dimensions, edges, graph, lab, notes
 
 settings = get_settings()
 
@@ -29,6 +29,7 @@ app.include_router(graph.router)
 app.include_router(dimensions.router)
 app.include_router(concepts.router)
 app.include_router(edges.router)
+app.include_router(lab.router)
 
 
 @app.get("/api/health")
