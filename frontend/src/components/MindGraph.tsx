@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type CameraTransform,
   type EdgeCurveGeometry,
@@ -50,43 +50,14 @@ const DISCOVERY_MODES: Array<{ value: DiscoveryMode; label: string }> = [
   { value: "whole", label: "کل به کل" },
 ];
 
-interface StarMote {
-  x: number;
-  y: number;
-  r: number;
-  alpha: number;
-  speed: number;
-  phase: number;
-}
-
-function createStarfield(count: number): StarMote[] {
-  const motes: StarMote[] = [];
-  for (let i = 0; i < count; i += 1) {
-    // Deterministic spread across [-900, 900] world space
-    const s1 = Math.sin(i * 12.9898) * 43758.5453;
-    const s2 = Math.sin(i * 78.233) * 19341.123;
-    const rx = s1 - Math.floor(s1);
-    const ry = s2 - Math.floor(s2);
-    motes.push({
-      x: (rx - 0.5) * 1600,
-      y: (ry - 0.5) * 1600,
-      r: 0.8 + (i % 3) * 0.55,
-      alpha: 0.08 + (i % 5) * 0.035,
-      speed: 0.35 + (i % 4) * 0.18,
-      phase: i * 0.7,
-    });
-  }
-  return motes;
-}
-
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace("#", "");
-  if (clean.length !== 6) return `rgba(0, 240, 255, ${alpha})`;
+  if (clean.length !== 6) return `rgba(56, 189, 248, ${alpha})`;
   const r = Number.parseInt(clean.slice(0, 2), 16);
   const g = Number.parseInt(clean.slice(2, 4), 16);
   const b = Number.parseInt(clean.slice(4, 6), 16);
   if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
-    return `rgba(0, 240, 255, ${alpha})`;
+    return `rgba(56, 189, 248, ${alpha})`;
   }
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
@@ -132,30 +103,10 @@ export function MindGraph({
   const selectedEdgeIdRef = useRef<string | null>(selectedEdgeId);
   const focusNodeIdRef = useRef<string | null>(filters.focusNodeId);
   const draggedNodeIdRef = useRef<string | null>(null);
-  const starfieldRef = useRef<StarMote[]>(createStarfield(52));
+  const rafIdRef = useRef<number>(0);
 
   const onSelectNodeRef = useRef(onSelectNode);
   const onSelectEdgeRef = useRef(onSelectEdge);
-
-  useEffect(() => {
-    selectedNodeIdRef.current = selectedNodeId;
-  }, [selectedNodeId]);
-
-  useEffect(() => {
-    selectedEdgeIdRef.current = selectedEdgeId;
-  }, [selectedEdgeId]);
-
-  useEffect(() => {
-    focusNodeIdRef.current = filters.focusNodeId;
-  }, [filters.focusNodeId]);
-
-  useEffect(() => {
-    onSelectNodeRef.current = onSelectNode;
-  }, [onSelectNode]);
-
-  useEffect(() => {
-    onSelectEdgeRef.current = onSelectEdge;
-  }, [onSelectEdge]);
 
   const visibleEdges = useMemo(
     () =>
@@ -178,6 +129,260 @@ export function MindGraph({
   const activeModeLabel =
     DISCOVERY_MODES.find((item) => item.value === discoveryMode)?.label ?? "چانک × محور";
 
+  const drawGraph = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const { width, height } = sizeRef.current;
+    if (width <= 0 || height <= 0) return;
+
+    const dpr = canvas.width / Math.max(1, width);
+    const cam = cameraRef.current;
+    const simNodes = simNodesRef.current;
+    const currentEdges = edgesRef.current;
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Pure #000000 background — clean, crisp, distraction-free
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, width, height);
+
+    const displayCoords: Array<{ node: SimNode; x: number; y: number }> = [];
+    const coordMap = new Map<string, { x: number; y: number }>();
+    for (const node of simNodes) {
+      displayCoords.push({ node, x: node.x, y: node.y });
+      coordMap.set(node.id, { x: node.x, y: node.y });
+    }
+    displayCoordsRef.current = displayCoords;
+
+    const geoms = computeParallelEdgeGeometries(currentEdges, coordMap);
+    edgeGeomsRef.current = geoms;
+
+    const selNodeId = selectedNodeIdRef.current;
+    const selEdgeId = selectedEdgeIdRef.current;
+    const focNodeId = focusNodeIdRef.current;
+    const hasHighlight = Boolean(selNodeId || selEdgeId);
+
+    const litNodes = new Set<string>();
+    const litEdges = new Set<string>();
+    if (selEdgeId) {
+      const target = geoms.find((g) => g.edge.id === selEdgeId);
+      if (target) {
+        litEdges.add(target.edge.id);
+        litNodes.add(target.edge.source_id);
+        litNodes.add(target.edge.target_id);
+      }
+    } else if (selNodeId) {
+      litNodes.add(selNodeId);
+      for (const g of geoms) {
+        if (g.edge.source_id === selNodeId || g.edge.target_id === selNodeId) {
+          litEdges.add(g.edge.id);
+          litNodes.add(g.edge.source_id);
+          litNodes.add(g.edge.target_id);
+        }
+      }
+    }
+
+    ctx.translate(cam.x, cam.y);
+    ctx.scale(cam.scale, cam.scale);
+
+    // 1. Edges: crisp geometric lines without jittery particles
+    for (const geom of geoms) {
+      const isAccepted = geom.edge.status === "accepted";
+      const isSelected = selEdgeId === geom.edge.id;
+      const isLit = !hasHighlight || litEdges.has(geom.edge.id);
+      const simNorm = Math.min(1, Math.max(0, (geom.similarity - 0.72) / 0.2));
+
+      const baseAlpha = !isLit ? 0.14 : isSelected ? 1 : isAccepted ? 0.92 : 0.28 + simNorm * 0.42;
+      const lineWidth = isSelected ? 2.4 : isAccepted ? 1.85 : 1.1 + simNorm * 0.85;
+      const strokeColor = isSelected ? "#38bdf8" : geom.color;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(geom.sx, geom.sy);
+      ctx.quadraticCurveTo(geom.cx, geom.cy, geom.tx, geom.ty);
+
+      if (isAccepted || isSelected) {
+        ctx.strokeStyle = hexToRgba(strokeColor, baseAlpha);
+        ctx.lineWidth = lineWidth;
+        ctx.stroke();
+      } else {
+        ctx.setLineDash([4, 5]);
+        ctx.strokeStyle = hexToRgba("#38bdf8", baseAlpha);
+        ctx.lineWidth = lineWidth;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+
+      if (isAccepted && geom.label && isLit) {
+        ctx.save();
+        ctx.direction = "rtl";
+        ctx.font = '500 10.5px "Vazirmatn", sans-serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const metrics = ctx.measureText(geom.label);
+        const padX = 7;
+        const pillW = metrics.width + padX * 2;
+        const pillH = 20;
+
+        ctx.fillStyle = "#09090b";
+        ctx.strokeStyle = hexToRgba(strokeColor, 0.55);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(geom.midX - pillW / 2, geom.midY - pillH / 2, pillW, pillH, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#f4f4f5";
+        ctx.fillText(geom.label, geom.midX, geom.midY + 0.5);
+        ctx.restore();
+      }
+    }
+
+    // 2. Nodes: crisp, calm minimal dots with clean dark gap mask
+    for (const item of displayCoords) {
+      const { node, x, y } = item;
+      const isSelected = selNodeId === node.id;
+      const isFocused = focNodeId === node.id;
+      const isLit = !hasHighlight || litNodes.has(node.id);
+      const alpha = isLit ? 1 : 0.22;
+
+      const r = node.radius * (isSelected || isFocused ? 1.15 : 1);
+      const fillHex = isSelected
+        ? "#ffffff"
+        : node.isException
+          ? "#fbbf24"
+          : "#38bdf8";
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      // Crisp cutout gap so lines terminate cleanly before touching node
+      ctx.fillStyle = "#000000";
+      ctx.beginPath();
+      ctx.arc(x, y, r + 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Solid crisp minimal dot
+      ctx.fillStyle = fillHex;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Clean thin ring only when selected or focused
+      if (isSelected || isFocused) {
+        ctx.strokeStyle = isSelected ? "#38bdf8" : "#7dd3fc";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(x, y, r + 4.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Clean Persian label below node
+      const lines = wrapPersianLabel(node.label);
+      if (lines.length > 0) {
+        ctx.direction = "rtl";
+        ctx.font = '500 11.5px "Vazirmatn", sans-serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = isSelected ? "#ffffff" : "#d4d4d8";
+        const labelTop = y + r + 9;
+        lines.forEach((line, lineIdx) => {
+          ctx.fillText(line, x, labelTop + lineIdx * 16);
+        });
+      }
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }, []);
+
+  const scheduleMotionLoop = useCallback(() => {
+    if (rafIdRef.current) return;
+
+    const tick = () => {
+      const simNodes = simNodesRef.current;
+      const dragging = draggedNodeIdRef.current;
+      const hasVelocity = simNodes.some(
+        (n) => Math.abs(n.vx) > 0.04 || Math.abs(n.vy) > 0.04
+      );
+
+      if (dragging || hasVelocity) {
+        stepForceSimulation(simNodes, edgesRef.current, 1, dragging);
+      }
+
+      const targetCam = targetCameraRef.current;
+      let camMoving = false;
+      if (targetCam) {
+        const cam = cameraRef.current;
+        cam.x += (targetCam.x - cam.x) * 0.18;
+        cam.y += (targetCam.y - cam.y) * 0.18;
+        cam.scale += (targetCam.scale - cam.scale) * 0.18;
+        if (
+          Math.abs(targetCam.x - cam.x) < 0.5 &&
+          Math.abs(targetCam.y - cam.y) < 0.5 &&
+          Math.abs(targetCam.scale - cam.scale) < 0.004
+        ) {
+          cameraRef.current = { ...targetCam };
+          targetCameraRef.current = null;
+        } else {
+          camMoving = true;
+        }
+      }
+
+      drawGraph();
+
+      if (
+        dragging ||
+        camMoving ||
+        simNodes.some((n) => Math.abs(n.vx) > 0.04 || Math.abs(n.vy) > 0.04)
+      ) {
+        rafIdRef.current = requestAnimationFrame(tick);
+      } else {
+        rafIdRef.current = 0;
+      }
+    };
+
+    rafIdRef.current = requestAnimationFrame(tick);
+  }, [drawGraph]);
+
+  useEffect(() => {
+    selectedNodeIdRef.current = selectedNodeId;
+    drawGraph();
+  }, [selectedNodeId, drawGraph]);
+
+  useEffect(() => {
+    selectedEdgeIdRef.current = selectedEdgeId;
+    drawGraph();
+  }, [selectedEdgeId, drawGraph]);
+
+  useEffect(() => {
+    focusNodeIdRef.current = filters.focusNodeId;
+    drawGraph();
+  }, [filters.focusNodeId, drawGraph]);
+
+  useEffect(() => {
+    onSelectNodeRef.current = onSelectNode;
+  }, [onSelectNode]);
+
+  useEffect(() => {
+    onSelectEdgeRef.current = onSelectEdge;
+  }, [onSelectEdge]);
+
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = 0;
+      }
+    };
+  }, []);
+
   // Rebuild simulation nodes & warm-start when data changes
   useEffect(() => {
     edgesRef.current = visibleEdges;
@@ -199,6 +404,10 @@ export function MindGraph({
     if (structureChanged) {
       prevNodeSignatureRef.current = nodeSignature;
       stepForceSimulation(nextSimNodes, visibleEdges, 140);
+      nextSimNodes.forEach((n) => {
+        n.vx = 0;
+        n.vy = 0;
+      });
       const { width, height } = sizeRef.current;
       if (width > 0 && height > 0) {
         const fit = computeFitTransform(nextSimNodes, width, height);
@@ -208,14 +417,20 @@ export function MindGraph({
           hasCenteredRef.current = true;
         } else {
           targetCameraRef.current = fit;
+          scheduleMotionLoop();
         }
       }
     } else {
       stepForceSimulation(nextSimNodes, visibleEdges, 28);
+      nextSimNodes.forEach((n) => {
+        n.vx = 0;
+        n.vy = 0;
+      });
     }
 
     simNodesRef.current = nextSimNodes;
-  }, [nodes, visibleEdges]);
+    drawGraph();
+  }, [nodes, visibleEdges, drawGraph, scheduleMotionLoop]);
 
   // Observe canvas container resize cleanly
   useEffect(() => {
@@ -234,325 +449,16 @@ export function MindGraph({
         cameraRef.current = computeFitTransform(simNodesRef.current, rect.width, rect.height);
         hasCenteredRef.current = true;
       }
+      drawGraph();
     };
 
     updateSize();
     const observer = new ResizeObserver(updateSize);
     observer.observe(wrapper);
     return () => observer.disconnect();
-  }, [nodes.length]);
+  }, [nodes.length, drawGraph]);
 
-  // 60fps Animated 2.5D Neon Constellation Renderer
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || nodes.length === 0) return;
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let frameId = 0;
-
-    const renderFrame = (nowMs: number) => {
-      const t = reducedMotion ? 0 : nowMs * 0.001;
-      const { width, height } = sizeRef.current;
-      if (width <= 0 || height <= 0) {
-        frameId = requestAnimationFrame(renderFrame);
-        return;
-      }
-
-      const dpr = canvas.width / Math.max(1, width);
-
-      // Gentle live spring relaxation while dragging or after relayout
-      const simNodes = simNodesRef.current;
-      const currentEdges = edgesRef.current;
-      if (!reducedMotion && (draggedNodeIdRef.current || simNodes.some((n) => Math.abs(n.vx) > 0.05 || Math.abs(n.vy) > 0.05))) {
-        stepForceSimulation(simNodes, currentEdges, 1, draggedNodeIdRef.current);
-      }
-
-      // Smooth camera tween when fitting/centering
-      const targetCam = targetCameraRef.current;
-      if (targetCam) {
-        const cam = cameraRef.current;
-        cam.x += (targetCam.x - cam.x) * 0.14;
-        cam.y += (targetCam.y - cam.y) * 0.14;
-        cam.scale += (targetCam.scale - cam.scale) * 0.14;
-        if (
-          Math.abs(targetCam.x - cam.x) < 0.6 &&
-          Math.abs(targetCam.y - cam.y) < 0.6 &&
-          Math.abs(targetCam.scale - cam.scale) < 0.005
-        ) {
-          cameraRef.current = { ...targetCam };
-          targetCameraRef.current = null;
-        }
-      }
-
-      const cam = cameraRef.current;
-
-      ctx.save();
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      // 1. Pure OLED #000000 void + subtle core aura
-      ctx.fillStyle = "#000000";
-      ctx.fillRect(0, 0, width, height);
-
-      const nebula = ctx.createRadialGradient(
-        width * 0.5,
-        height * 0.46,
-        10,
-        width * 0.5,
-        height * 0.46,
-        Math.max(width, height) * 0.62
-      );
-      nebula.addColorStop(0, "rgba(0, 240, 255, 0.065)");
-      nebula.addColorStop(0.55, "rgba(25, 110, 160, 0.025)");
-      nebula.addColorStop(1, "rgba(0, 0, 0, 0)");
-      ctx.fillStyle = nebula;
-      ctx.fillRect(0, 0, width, height);
-
-      // 2. Parallax cosmic micro-stars for spatial depth
-      for (const mote of starfieldRef.current) {
-        const sx = (mote.x * 0.35 + cam.x * 0.25 + width * 2) % width;
-        const sy = (mote.y * 0.35 + cam.y * 0.25 + height * 2) % height;
-        const twinkle = 0.6 + 0.4 * Math.sin(t * mote.speed + mote.phase);
-        ctx.fillStyle = `rgba(170, 235, 255, ${mote.alpha * twinkle})`;
-        ctx.beginPath();
-        ctx.arc(sx, sy, mote.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Compute organic floating display coordinates
-      const displayCoords: Array<{ node: SimNode; x: number; y: number }> = [];
-      const coordMap = new Map<string, { x: number; y: number }>();
-      for (const node of simNodes) {
-        const isDragged = draggedNodeIdRef.current === node.id;
-        const bobX = isDragged || reducedMotion ? 0 : Math.cos(t * 0.85 + node.phase) * 2.4;
-        const bobY = isDragged || reducedMotion ? 0 : Math.sin(t * 1.1 + node.phase * 1.3) * 2.8;
-        const dx = node.x + bobX;
-        const dy = node.y + bobY;
-        displayCoords.push({ node, x: dx, y: dy });
-        coordMap.set(node.id, { x: dx, y: dy });
-      }
-      displayCoordsRef.current = displayCoords;
-
-      const geoms = computeParallelEdgeGeometries(currentEdges, coordMap);
-      edgeGeomsRef.current = geoms;
-
-      // Determine active highlight sets for depth separation
-      const selNodeId = selectedNodeIdRef.current;
-      const selEdgeId = selectedEdgeIdRef.current;
-      const focNodeId = focusNodeIdRef.current;
-      const hasHighlight = Boolean(selNodeId || selEdgeId);
-
-      const litNodes = new Set<string>();
-      const litEdges = new Set<string>();
-      if (selEdgeId) {
-        const target = geoms.find((g) => g.edge.id === selEdgeId);
-        if (target) {
-          litEdges.add(target.edge.id);
-          litNodes.add(target.edge.source_id);
-          litNodes.add(target.edge.target_id);
-        }
-      } else if (selNodeId) {
-        litNodes.add(selNodeId);
-        for (const g of geoms) {
-          if (g.edge.source_id === selNodeId || g.edge.target_id === selNodeId) {
-            litEdges.add(g.edge.id);
-            litNodes.add(g.edge.source_id);
-            litNodes.add(g.edge.target_id);
-          }
-        }
-      }
-
-      // Enter world space
-      ctx.translate(cam.x, cam.y);
-      ctx.scale(cam.scale, cam.scale);
-
-      // 3. Draw Curved Neon Links & Energy Pulses
-      for (let idx = 0; idx < geoms.length; idx += 1) {
-        const geom = geoms[idx];
-        const isAccepted = geom.edge.status === "accepted";
-        const isSelected = selEdgeId === geom.edge.id;
-        const isLit = !hasHighlight || litEdges.has(geom.edge.id);
-
-        const simNorm = Math.min(1, Math.max(0, (geom.similarity - 0.72) / 0.2));
-        const baseAlpha = !isLit ? 0.14 : isSelected ? 1 : isAccepted ? 0.94 : 0.38 + simNorm * 0.45;
-        const strokeColor = isSelected ? "#00f0ff" : geom.color;
-        const lineWidth = isSelected
-          ? 3.2
-          : isAccepted
-            ? 2.4
-            : 1.2 + simNorm * 1.3;
-
-        // Soft outer luminous glow
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(geom.sx, geom.sy);
-        ctx.quadraticCurveTo(geom.cx, geom.cy, geom.tx, geom.ty);
-
-        if (isAccepted || isSelected) {
-          ctx.strokeStyle = hexToRgba(strokeColor, baseAlpha * 0.26);
-          ctx.lineWidth = lineWidth + 5;
-          ctx.stroke();
-
-          ctx.beginPath();
-          ctx.moveTo(geom.sx, geom.sy);
-          ctx.quadraticCurveTo(geom.cx, geom.cy, geom.tx, geom.ty);
-          ctx.strokeStyle = hexToRgba(strokeColor, baseAlpha);
-          ctx.lineWidth = lineWidth;
-          ctx.stroke();
-        } else {
-          ctx.setLineDash([5, 6]);
-          ctx.lineDashOffset = reducedMotion ? 0 : -t * 14;
-          ctx.strokeStyle = hexToRgba("#00f0ff", baseAlpha);
-          ctx.lineWidth = lineWidth;
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-        ctx.restore();
-
-        // Living light particles drifting along edges
-        if (!reducedMotion && isLit) {
-          const particleCount = isAccepted ? 2 : 1;
-          const speed = isAccepted ? 0.28 : 0.18 + simNorm * 0.14;
-          for (let p = 0; p < particleCount; p += 1) {
-            const pt = (t * speed + idx * 0.23 + p * 0.5) % 1;
-            const omt = 1 - pt;
-            const px = omt * omt * geom.sx + 2 * omt * pt * geom.cx + pt * pt * geom.tx;
-            const py = omt * omt * geom.sy + 2 * omt * pt * geom.cy + pt * pt * geom.ty;
-
-            ctx.fillStyle = hexToRgba(isAccepted ? strokeColor : "#7af7ff", isAccepted ? 0.92 : 0.72);
-            ctx.beginPath();
-            ctx.arc(px, py, isAccepted ? 2.5 : 1.9, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-
-        // Concept / dimension pill label on accepted edges
-        if (isAccepted && geom.label && isLit) {
-          ctx.save();
-          ctx.direction = "rtl";
-          ctx.font = '500 10.5px "Vazirmatn", sans-serif';
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          const metrics = ctx.measureText(geom.label);
-          const padX = 7;
-          const pillW = metrics.width + padX * 2;
-          const pillH = 20;
-
-          ctx.fillStyle = "rgba(0, 0, 0, 0.88)";
-          ctx.strokeStyle = hexToRgba(strokeColor, 0.6);
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.roundRect(geom.midX - pillW / 2, geom.midY - pillH / 2, pillW, pillH, 6);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = "#f2f6ff";
-          ctx.fillText(geom.label, geom.midX, geom.midY + 0.5);
-          ctx.restore();
-        }
-      }
-
-      // 4. Draw Minimal Modern Neon Nodes & Crisp Persian Labels
-      for (const item of displayCoords) {
-        const { node, x, y } = item;
-        const isSelected = selNodeId === node.id;
-        const isFocused = focNodeId === node.id;
-        const isLit = !hasHighlight || litNodes.has(node.id);
-        const alpha = isLit ? 1 : 0.2;
-
-        const baseHue = node.isException ? "#ffbe3b" : "#00f0ff";
-        const breath = reducedMotion ? 0 : Math.sin(t * 1.8 + node.phase) * 0.06;
-        const r = node.radius * (isSelected ? 1.24 : isFocused ? 1.2 : 1) * (1 + breath);
-
-        ctx.save();
-        ctx.globalAlpha = alpha;
-
-        // Expanding radar pulse ring when selected or focused
-        if (isFocused || isSelected) {
-          const pulsePhase = reducedMotion ? 0.45 : (t * 0.75) % 1;
-          ctx.strokeStyle = hexToRgba(baseHue, (1 - pulsePhase) * 0.5);
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          ctx.arc(x, y, r + 4 + pulsePhase * 15, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-
-        // Soft diffused atmospheric neon glow
-        const halo = ctx.createRadialGradient(x, y, r * 0.2, x, y, r * 3.1);
-        halo.addColorStop(0, hexToRgba(baseHue, isSelected ? 0.5 : 0.28));
-        halo.addColorStop(0.45, hexToRgba(baseHue, 0.08));
-        halo.addColorStop(1, "rgba(0, 0, 0, 0)");
-        ctx.fillStyle = halo;
-        ctx.beginPath();
-        ctx.arc(x, y, r * 3.1, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Dark void mask so edges tuck cleanly behind the node
-        ctx.fillStyle = "#000000";
-        ctx.beginPath();
-        ctx.arc(x, y, r + 1.5, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Clean modern node core (smooth soft depth without glossy plastic spots)
-        const coreGrad = ctx.createRadialGradient(x, y, 0, x, y, r);
-        if (isSelected) {
-          coreGrad.addColorStop(0, "#ffffff");
-          coreGrad.addColorStop(0.55, baseHue);
-          coreGrad.addColorStop(1, hexToRgba(baseHue, 0.7));
-        } else if (node.isException) {
-          coreGrad.addColorStop(0, "#ffe49e");
-          coreGrad.addColorStop(0.6, "#ffbe3b");
-          coreGrad.addColorStop(1, "rgba(180, 110, 10, 0.85)");
-        } else {
-          coreGrad.addColorStop(0, "#b8f9ff");
-          coreGrad.addColorStop(0.55, "#00e5ff");
-          coreGrad.addColorStop(1, "rgba(0, 130, 165, 0.85)");
-        }
-
-        ctx.fillStyle = coreGrad;
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Crisp subtle ring only on selected / focused node
-        if (isSelected || isFocused) {
-          ctx.strokeStyle = hexToRgba("#ffffff", 0.85);
-          ctx.lineWidth = 1.4;
-          ctx.beginPath();
-          ctx.arc(x, y, r + 2.5, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-
-        // Crisp Persian label below node
-        const lines = wrapPersianLabel(node.label);
-        if (lines.length > 0) {
-          ctx.direction = "rtl";
-          ctx.font = '500 11.5px "Vazirmatn", sans-serif';
-          ctx.textAlign = "center";
-          ctx.textBaseline = "top";
-          ctx.shadowColor = "rgba(0, 0, 0, 0.98)";
-          ctx.shadowBlur = 8;
-          ctx.fillStyle = isSelected ? "#ffffff" : "#e8eefc";
-          const labelTop = y + r + 8;
-          lines.forEach((line, lineIdx) => {
-            ctx.fillText(line, x, labelTop + lineIdx * 16);
-          });
-        }
-
-        ctx.restore();
-      }
-
-      ctx.restore();
-      frameId = requestAnimationFrame(renderFrame);
-    };
-
-    frameId = requestAnimationFrame(renderFrame);
-    return () => cancelAnimationFrame(frameId);
-  }, [nodes.length]);
-
-  // Unified Multi-Touch Pinch + Pan + Drag + Generous Mobile Tap Handler
+  // Multi-touch Pinch + Pan + Drag + Generous Tap Hit-Testing
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || nodes.length === 0) return;
@@ -617,6 +523,7 @@ export function MindGraph({
         if (hitNode) {
           draggedNodeIdRef.current = hitNode.id;
           gestureMode = "node";
+          scheduleMotionLoop();
         } else {
           gestureMode = "pan";
         }
@@ -640,6 +547,7 @@ export function MindGraph({
           cam.x = center.x - (center.x - cam.x) * ratio + (center.x - pinchLastCenter.x);
           cam.y = center.y - (center.y - cam.y) * ratio + (center.y - pinchLastCenter.y);
           cam.scale = nextScale;
+          drawGraph();
         }
         pinchLastDist = dist;
         pinchLastCenter = center;
@@ -655,10 +563,12 @@ export function MindGraph({
         if (target) {
           target.x += dx / cameraRef.current.scale;
           target.y += dy / cameraRef.current.scale;
+          scheduleMotionLoop();
         }
       } else if (gestureMode === "pan") {
         cameraRef.current.x += dx;
         cameraRef.current.y += dy;
+        drawGraph();
       }
     };
 
@@ -721,6 +631,7 @@ export function MindGraph({
       cam.x = local.x - (local.x - cam.x) * ratio;
       cam.y = local.y - (local.y - cam.y) * ratio;
       cam.scale = nextScale;
+      drawGraph();
     };
 
     canvas.addEventListener("pointerdown", handlePointerDown);
@@ -736,13 +647,12 @@ export function MindGraph({
       canvas.removeEventListener("pointercancel", handlePointerUpOrCancel);
       canvas.removeEventListener("wheel", handleWheel);
     };
-  }, [nodes.length]);
+  }, [nodes.length, drawGraph, scheduleMotionLoop]);
 
   const handleRelayout = () => {
     const simNodes = simNodesRef.current;
     if (simNodes.length === 0) return;
 
-    // Gentle outward jitter + spring settle
     simNodes.forEach((n, idx) => {
       const a = (idx / simNodes.length) * Math.PI * 2 + 0.4;
       n.vx += Math.cos(a) * 10;
@@ -754,13 +664,13 @@ export function MindGraph({
     if (width > 0 && height > 0) {
       targetCameraRef.current = computeFitTransform(simNodes, width, height);
     }
+    scheduleMotionLoop();
   };
 
   return (
     <section className="graph-stage" aria-label="بوم گراف ذهن">
-      {/* Minimal edge-less floating status overlay */}
       <div className="graph-floating-top">
-        <div className="graph-brand-chip">
+        <div className="graph-brand-minimal">
           <span className="graph-brand-name">Ænima</span>
           {totalArchiveNodes > 0 && (
             <span className="graph-brand-meta">
@@ -835,8 +745,8 @@ export function MindGraph({
             <>
               <p className="graph-empty-title">بوم آمادهٔ اولین گره است</p>
               <p className="graph-empty-copy">
-                اولین دل‌نوشته‌ات را بنویس. از دومین نوشته به بعد، سیستم شباهت‌های پنهان را با خط‌های
-                نورانی نشان می‌دهد.
+                اولین دل‌نوشته‌ات را بنویس. از دومین نوشته به بعد، سیستم شباهت‌های پنهان را نشان
+                می‌دهد.
               </p>
               {onStartWriting && (
                 <button type="button" className="primary-btn" onClick={onStartWriting}>
@@ -851,13 +761,12 @@ export function MindGraph({
           <canvas ref={canvasRef} className="cy-canvas" />
           {nodes.length === 1 && (
             <p className="single-node-caption">
-              اولین گره ثبت شد؛ با ثبت دومین دل‌نوشته، اولین رشته‌های شباهت پدیدار می‌شوند.
+              اولین گره ثبت شد؛ با ثبت دومین دل‌نوشته، اولین پیوندها پدیدار می‌شوند.
             </p>
           )}
         </div>
       )}
 
-      {/* Sleek floating control dock at bottom of graph */}
       <div className="graph-floating-dock">
         <button
           type="button"
@@ -879,7 +788,6 @@ export function MindGraph({
         )}
       </div>
 
-      {/* Expandable Bottom Controls & Lenses Sheet */}
       {controlsOpen && (
         <div
           className="controls-sheet-backdrop"

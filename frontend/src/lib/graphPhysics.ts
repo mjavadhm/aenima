@@ -44,9 +44,9 @@ function hashPhase(id: string): number {
 }
 
 export function computeNodeRadius(impact: number | null, degree: number): number {
-  const impactBoost = impact ? impact * 0.55 : 0.9;
-  const degreeBoost = Math.min(degree, 6) * 0.45;
-  return 6 + impactBoost + degreeBoost;
+  const impactBoost = impact ? impact * 0.45 : 0.6;
+  const degreeBoost = Math.min(degree, 6) * 0.35;
+  return 5.5 + impactBoost + degreeBoost;
 }
 
 export function buildSimNodes(
@@ -215,10 +215,10 @@ export function computeParallelEdgeGeometries(
       const nx = (-dy / len) * canonFlip;
       const ny = (dx / len) * canonFlip;
 
-      let offset = 16;
+      let offset = 0;
       if (total > 1) {
         const centeredIndex = idx - (total - 1) / 2;
-        offset = centeredIndex * 48;
+        offset = centeredIndex * 38;
       }
 
       const cx = (sx + tx) / 2 + nx * offset;
