@@ -148,7 +148,7 @@ export function GraphLensBar({
             <span className="focus-target">{focusNodeLabel || "نوشتهٔ انتخاب‌شده"}</span>
           </div>
           <div className="focus-banner-actions">
-            <div className="mode-switcher" role="group" aria-label="عمق همسایگی">
+            <div className="mode-switch" role="group" aria-label="عمق همسایگی">
               <button
                 type="button"
                 className={`mode-btn ${filters.focusDepth === 1 ? "is-active" : ""}`}
@@ -197,7 +197,7 @@ export function GraphLensBar({
             <div className="lens-heading-row">
               <span className="lens-heading">ابعاد ارتباط</span>
               <div className="lens-subactions">
-                <div className="mode-switcher" role="group" aria-label="منطق ترکیب فیلترها">
+                <div className="mode-switch" role="group" aria-label="منطق ترکیب فیلترها">
                   <button
                     type="button"
                     className={`mode-btn ${filters.filterLogic === "or" ? "is-active" : ""}`}
