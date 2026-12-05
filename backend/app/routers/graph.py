@@ -42,7 +42,7 @@ def _build_node_label(node: Node) -> str:
 
 @router.get("/api/graph", response_model=GraphResponse)
 def get_graph(
-    min_similarity: float = Query(default=0.80, ge=0.0, le=1.0),
+    min_similarity: float = Query(default=0.75, ge=0.0, le=1.0),
     status: GraphStatusFilter = Query(default="all"),
     db: Session = Depends(get_db),
 ) -> GraphResponse:

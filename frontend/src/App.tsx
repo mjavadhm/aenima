@@ -33,7 +33,7 @@ export function App() {
     edges: [],
     meta: { total_nodes: 0, embedded_nodes: 0, missing_embeddings: 0 },
   });
-  const [minSimilarity, setMinSimilarity] = useState(0.8);
+  const [minSimilarity, setMinSimilarity] = useState(0.75);
   const [deskTab, setDeskTab] = useState<DeskTab>("write");
   const [mobileView, setMobileView] = useState<MobileView>("graph");
   const [exceptionOnly, setExceptionOnly] = useState(false);
