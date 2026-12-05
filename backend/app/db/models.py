@@ -94,14 +94,22 @@ class Node(Base):
 
 
 class NodeEmbedding(Base):
-    """Embedding vector per node, embedding model, and optional chunk index."""
+    """Embedding vector per node, embedding model, kind (whole or llm_chunk), and chunk index."""
 
     __tablename__ = "node_embeddings"
     __table_args__ = (
+        CheckConstraint("kind IN ('whole', 'llm_chunk')", name="ck_node_embeddings_kind"),
         CheckConstraint("chunk_index >= 0", name="ck_node_embeddings_chunk_non_negative"),
         CheckConstraint("dimensions > 0", name="ck_node_embeddings_dimensions_positive"),
-        UniqueConstraint("node_id", "model", "chunk_index", name="uq_node_embeddings_node_model_chunk"),
+        UniqueConstraint(
+            "node_id",
+            "model",
+            "kind",
+            "chunk_index",
+            name="uq_node_embeddings_node_model_kind_chunk",
+        ),
         Index("idx_node_embeddings_model", "model"),
+        Index("idx_node_embeddings_model_kind", "model", "kind"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -111,11 +119,19 @@ class NodeEmbedding(Base):
         nullable=False,
     )
     model: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        server_default=text("'whole'"),
+    )
     chunk_index: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
         server_default=text("0"),
     )
+    start_line: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_line: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chunk_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     dimensions: Mapped[int] = mapped_column(Integer, nullable=False)
     vector: Mapped[list[float]] = mapped_column(ARRAY(Float(precision=24)), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -183,12 +199,16 @@ class Concept(Base):
 
 
 class Edge(Base):
-    """Connections between nodes (AI-suggested raw lines or user-accepted/manual lines)."""
+    """Connections between nodes (AI-suggested raw lines per mode/axis or user-accepted/manual lines)."""
 
     __tablename__ = "edges"
     __table_args__ = (
         CheckConstraint("origin IN ('ai_suggested', 'manual')", name="ck_edges_origin"),
         CheckConstraint("status IN ('suggested', 'accepted', 'rejected')", name="ck_edges_status"),
+        CheckConstraint(
+            "discovery_mode IN ('whole', 'whole_on_axes', 'chunk_on_axes') OR discovery_mode IS NULL",
+            name="ck_edges_discovery_mode",
+        ),
         CheckConstraint(
             "similarity >= 0.0 AND similarity <= 1.0",
             name="ck_edges_similarity_range",
@@ -196,9 +216,11 @@ class Edge(Base):
         CheckConstraint("intensity BETWEEN 1 AND 5", name="ck_edges_intensity_range"),
         CheckConstraint("source_id <> target_id", name="ck_edges_no_self_loop"),
         Index(
-            "uq_edges_ai_pair",
+            "uq_edges_ai_pair_mode_axis",
             func.least(text("source_id"), text("target_id")),
             func.greatest(text("source_id"), text("target_id")),
+            func.coalesce(text("discovery_mode"), text("''")),
+            func.coalesce(text("axis_key"), text("''")),
             unique=True,
             postgresql_where=text("origin = 'ai_suggested'"),
         ),
@@ -207,6 +229,7 @@ class Edge(Base):
         Index("idx_edges_status", "status"),
         Index("idx_edges_dimension", "dimension_id"),
         Index("idx_edges_concept", "concept_id"),
+        Index("idx_edges_discovery_mode", "discovery_mode"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -226,6 +249,13 @@ class Edge(Base):
     )
     origin: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
+    discovery_mode: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    axis_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    evidence: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
     similarity: Mapped[float | None] = mapped_column(Float(precision=24), nullable=True)
     dimension_id: Mapped[int | None] = mapped_column(
         Integer,

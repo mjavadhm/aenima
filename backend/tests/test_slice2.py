@@ -32,7 +32,7 @@ def test_patch_note_metadata_only_does_not_reembed(monkeypatch) -> None:
 
     mock_db = MagicMock()
     mock_db.get.return_value = node
-    mock_db.scalar.return_value = 1
+    mock_db.execute.return_value.all.return_value = [("whole", 1), ("llm_chunk", 2)]
 
     app.dependency_overrides[get_db] = lambda: mock_db
     try:
@@ -47,7 +47,7 @@ def test_patch_note_metadata_only_does_not_reembed(monkeypatch) -> None:
         assert body["is_exception"] is True
         assert body["has_embedding"] is True
         assert queued == []
-        mock_db.execute.assert_not_called()
+        mock_db.execute.assert_called_once()  # only reads kind counts, no delete queries!
     finally:
         app.dependency_overrides.clear()
 

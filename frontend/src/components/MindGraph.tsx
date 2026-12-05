@@ -1,11 +1,13 @@
 import cytoscape, { type Core, type EdgeSingular } from "cytoscape";
 import { useEffect, useMemo, useRef } from "react";
 import { toPersianDigits } from "../lib/jalali";
-import type { GraphEdge, GraphNode } from "../types";
+import type { DiscoveryMode, GraphEdge, GraphNode } from "../types";
 
 interface MindGraphProps {
   nodes: GraphNode[];
   edges: GraphEdge[];
+  discoveryMode: DiscoveryMode;
+  onChangeDiscoveryMode: (mode: DiscoveryMode) => void;
   minSimilarity: number;
   onChangeMinSimilarity: (value: number) => void;
   selectedNodeId: string | null;
@@ -15,9 +17,17 @@ interface MindGraphProps {
   onStartWriting?: () => void;
 }
 
+const DISCOVERY_MODES: Array<{ value: DiscoveryMode; label: string }> = [
+  { value: "chunk_on_axes", label: "چانک × محور" },
+  { value: "whole_on_axes", label: "کل نود × محور" },
+  { value: "whole", label: "کل به کل" },
+];
+
 export function MindGraph({
   nodes,
   edges,
+  discoveryMode,
+  onChangeDiscoveryMode,
   minSimilarity,
   onChangeMinSimilarity,
   selectedNodeId,
@@ -43,9 +53,12 @@ export function MindGraph({
   const visibleEdges = useMemo(
     () =>
       edges.filter(
-        (edge) => edge.status === "accepted" || (edge.similarity ?? 0) >= minSimilarity
+        (edge) =>
+          edge.status === "accepted" ||
+          ((edge.discovery_mode ?? "whole") === discoveryMode &&
+            (edge.similarity ?? 0) >= minSimilarity)
       ),
-    [edges, minSimilarity]
+    [edges, discoveryMode, minSimilarity]
   );
 
   const acceptedCount = useMemo(
@@ -309,8 +322,21 @@ export function MindGraph({
     <section className="graph-stage" aria-label="بوم گراف ذهن">
       <div className="graph-toolbar">
         <div className="slider-group">
+          <div className="mode-switch" role="group" aria-label="روش کشف پیوندها">
+            {DISCOVERY_MODES.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                className={`mode-btn ${discoveryMode === item.value ? "is-active" : ""}`}
+                onClick={() => onChangeDiscoveryMode(item.value)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
           <label htmlFor="similarity-slider" className="slider-label">
-            حساسیت خط‌های خام ({toPersianDigits(Math.round(minSimilarity * 100))}٪)
+            حساسیت ({toPersianDigits(Math.round(minSimilarity * 100))}٪)
           </label>
           <div className="slider-track-wrap">
             <span className="slider-end">ظریف‌تر</span>

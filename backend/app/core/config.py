@@ -15,9 +15,13 @@ class Settings(BaseSettings):
     gemini_embedding_model: str = "gemini-embedding-2"
     gemini_embedding_task_type: str = "SEMANTIC_SIMILARITY"
     gemini_embedding_max_tokens: int = 7800
-    gemini_timeout_seconds: float = 20.0
+    gemini_chunking_model: str = "gemini-3.5-flash-lite"
+    gemini_timeout_seconds: float = 25.0
     similarity_base_floor: float = 0.45
     similarity_top_k: int = 15
+    axis_dedup_threshold: float = 0.78
+    axis_whole_floor: float = 0.68
+    axis_chunk_floor: float = 0.68
     cors_origins: str = "http://localhost:5173,https://aenima.room237.site"
 
     model_config = SettingsConfigDict(

@@ -988,3 +988,69 @@ textarea:focus-visible {
   align-items: center;
   gap: 0.45rem;
 }
+
+.mode-switch {
+  display: inline-flex;
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+  overflow: hidden;
+  background-color: var(--ink-well);
+}
+
+.mode-btn {
+  appearance: none;
+  border: none;
+  border-left: 1px solid var(--ink-line);
+  background: transparent;
+  padding: 0.35rem 0.65rem;
+  font-family: var(--font-fa);
+  font-size: 0.8rem;
+  color: var(--ash);
+  cursor: pointer;
+}
+
+.mode-btn:last-child {
+  border-left: none;
+}
+
+.mode-btn.is-active {
+  background-color: var(--ink-surface);
+  color: var(--bone);
+}
+
+.evidence-card {
+  padding: 0.85rem 0.95rem;
+  border: 1px solid rgba(212, 163, 89, 0.45);
+  border-radius: 10px;
+  background-color: var(--ink-ground);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.evidence-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ochre);
+}
+
+.evidence-chunk {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--ink-line);
+}
+
+.evidence-label {
+  font-size: 0.78rem;
+  color: var(--ash);
+}
+
+.evidence-body {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.75;
+  color: var(--bone);
+  white-space: pre-wrap;
+}

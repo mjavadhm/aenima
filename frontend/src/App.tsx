@@ -15,6 +15,7 @@ import { toPersianDigits } from "./lib/jalali";
 import type {
   ConceptItem,
   DimensionItem,
+  DiscoveryMode,
   GraphResponse,
   HealthResponse,
   NoteItem,
@@ -33,7 +34,8 @@ export function App() {
     edges: [],
     meta: { total_nodes: 0, embedded_nodes: 0, missing_embeddings: 0 },
   });
-  const [minSimilarity, setMinSimilarity] = useState(0.75);
+  const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("chunk_on_axes");
+  const [minSimilarity, setMinSimilarity] = useState(0.78);
   const [deskTab, setDeskTab] = useState<DeskTab>("write");
   const [mobileView, setMobileView] = useState<MobileView>("graph");
   const [exceptionOnly, setExceptionOnly] = useState(false);
@@ -48,7 +50,7 @@ export function App() {
       const [healthData, notesData, graphData, dimsData, conceptsData] = await Promise.all([
         fetchHealth(),
         fetchNotes(false),
-        fetchGraph(0.65),
+        fetchGraph(0.65, discoveryMode),
         fetchDimensions(),
         fetchConcepts(),
       ]);
@@ -63,7 +65,7 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [discoveryMode]);
 
   useEffect(() => {
     void loadWorkspace();
@@ -87,10 +89,19 @@ export function App() {
   const visibleEdges = useMemo(
     () =>
       graph.edges.filter(
-        (edge) => edge.status === "accepted" || (edge.similarity ?? 0) >= minSimilarity
+        (edge) =>
+          edge.status === "accepted" ||
+          ((edge.discovery_mode ?? "whole") === discoveryMode &&
+            (edge.similarity ?? 0) >= minSimilarity)
       ),
-    [graph.edges, minSimilarity]
+    [graph.edges, discoveryMode, minSimilarity]
   );
+
+  const handleChangeDiscoveryMode = useCallback((mode: DiscoveryMode) => {
+    setDiscoveryMode(mode);
+    setSelectedEdgeId(null);
+    setMinSimilarity(mode === "chunk_on_axes" ? 0.78 : 0.75);
+  }, []);
 
   const selectedNode = selectedNodeId ? nodeMap.get(selectedNodeId) ?? null : null;
   const selectedEdge = selectedEdgeId
@@ -273,6 +284,8 @@ export function App() {
           <MindGraph
             nodes={graph.nodes}
             edges={graph.edges}
+            discoveryMode={discoveryMode}
+            onChangeDiscoveryMode={handleChangeDiscoveryMode}
             minSimilarity={minSimilarity}
             onChangeMinSimilarity={setMinSimilarity}
             selectedNodeId={selectedNodeId}

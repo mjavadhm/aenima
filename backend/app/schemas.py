@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 PrecisionType = Literal["exact", "day", "month", "year"]
 EdgeOriginType = Literal["ai_suggested", "manual"]
 EdgeStatusType = Literal["suggested", "accepted", "rejected"]
+DiscoveryModeType = Literal["whole", "whole_on_axes", "chunk_on_axes"]
 GraphStatusFilter = Literal["all", "suggested", "accepted"]
 
 
@@ -200,6 +201,9 @@ class EdgeSummaryOut(BaseModel):
     target_id: UUID
     origin: EdgeOriginType
     status: EdgeStatusType
+    discovery_mode: DiscoveryModeType | None = None
+    axis_key: str | None = None
+    evidence: dict[str, Any] = Field(default_factory=dict)
     similarity: float | None = None
     dimension_id: int | None = None
     dimension_name: str | None = None
@@ -209,6 +213,16 @@ class EdgeSummaryOut(BaseModel):
     note: str | None = None
     intensity: int | None = None
     created_at: datetime
+
+
+class NoteChunkOut(BaseModel):
+    """LLM-extracted cohesive section of a note."""
+
+    id: int
+    chunk_index: int
+    start_line: int | None = None
+    end_line: int | None = None
+    text: str
 
 
 class NoteOut(BaseModel):
@@ -231,9 +245,10 @@ class NoteOut(BaseModel):
 
 
 class NoteDetailOut(NoteOut):
-    """Full note details including directly connected edges."""
+    """Full note details including directly connected edges and extracted chunks."""
 
     edges: list[EdgeSummaryOut] = Field(default_factory=list)
+    chunks: list[NoteChunkOut] = Field(default_factory=list)
 
 
 class GraphNodeOut(BaseModel):

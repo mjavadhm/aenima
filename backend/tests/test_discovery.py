@@ -15,8 +15,11 @@ from app.main import app
 from app.routers.graph import _build_node_label
 from app.schemas import NoteCreate
 from app.services.discovery import (
+    ChunkVectorItem,
+    build_deduplicated_axes,
     canonical_pair,
     compute_node_similarities,
+    discover_axis_edges_for_node,
     discover_suggested_edges,
 )
 from app.services.embeddings import normalize_vector, split_into_paragraph_chunks
@@ -101,7 +104,7 @@ def test_discover_suggested_edges_respects_floor_top_k_and_existing_pairs() -> N
         (n_second_new, [0.7, 0.0, 0.7141]),
         (n_below_floor, [0.1, 0.1, 0.9899]),
     ]
-    existing_ai_edges = [(n_target, n_already_rejected)]
+    existing_ai_edges = [(n_target, n_already_rejected, "whole", "whole")]
 
     mock_db = MagicMock()
     mock_db.execute.return_value.all.side_effect = [embedding_rows, existing_ai_edges]
@@ -170,7 +173,10 @@ def test_notes_and_graph_endpoints_smoke(monkeypatch: pytest.MonkeyPatch) -> Non
         target_id=uuid4(),
         origin="ai_suggested",
         status="suggested",
-        similarity=0.72,
+        discovery_mode="chunk_on_axes",
+        axis_key="1",
+        evidence={"axis_text": "متن محور"},
+        similarity=0.83,
         created_at=now,
         updated_at=now,
     )
@@ -180,7 +186,10 @@ def test_notes_and_graph_endpoints_smoke(monkeypatch: pytest.MonkeyPatch) -> Non
         [fake_node],  # GET /api/graph nodes
         [fake_edge],  # GET /api/graph edges
     ]
-    mock_db.execute.return_value.all.return_value = [(node_id, 2)]
+    mock_db.execute.return_value.all.return_value = [
+        (node_id, "whole", 1),
+        (node_id, "llm_chunk", 2),
+    ]
 
     def override_get_db():
         yield mock_db
@@ -188,7 +197,7 @@ def test_notes_and_graph_endpoints_smoke(monkeypatch: pytest.MonkeyPatch) -> Non
     app.dependency_overrides[get_db] = override_get_db
     try:
         client = TestClient(app)
-        resp = client.get("/api/graph?min_similarity=0.60")
+        resp = client.get("/api/graph?min_similarity=0.60&discovery_mode=chunk_on_axes")
         assert resp.status_code == 200
         body = resp.json()
         assert body["meta"] == {
@@ -199,7 +208,68 @@ def test_notes_and_graph_endpoints_smoke(monkeypatch: pytest.MonkeyPatch) -> Non
         assert body["nodes"][0]["embedding_chunk_count"] == 2
         assert body["nodes"][0]["is_exception"] is True
         assert len(body["edges"]) == 1
-        assert body["edges"][0]["similarity"] == pytest.approx(0.72, abs=1e-4)
+        assert body["edges"][0]["similarity"] == pytest.approx(0.83, abs=1e-4)
+        assert body["edges"][0]["discovery_mode"] == "chunk_on_axes"
+        assert body["edges"][0]["evidence"] == {"axis_text": "متن محور"}
     finally:
         app.dependency_overrides.clear()
         _ = Settings()  # keep import checked
+
+
+def test_build_deduplicated_axes_avoids_self_absorption_and_merges_cross_note() -> None:
+    n1 = UUID("00000000-0000-0000-0000-000000000001")
+    n2 = UUID("00000000-0000-0000-0000-000000000002")
+
+    # Even though N1's two chunks have cosine 0.80 (>= 0.78), they belong to the same note
+    # so they stay separate seeds; N2's chunk matches N1.C2 at 0.90 and joins that axis.
+    v1 = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+    v2 = np.array([0.80, 0.60, 0.0], dtype=np.float32)
+    v3 = np.array([0.52, 0.854, 0.0], dtype=np.float32)
+    v3 = v3 / np.linalg.norm(v3)  # dot(v2, v3) ~ 0.928
+
+    chunks = [
+        ChunkVectorItem(1, n1, 0, 0, 2, "بخش اول", v1),
+        ChunkVectorItem(2, n1, 1, 3, 5, "بخش موسیقی", v2),
+        ChunkVectorItem(3, n2, 0, 0, 3, "بخش موسیقی دو", v3),
+    ]
+    axes = build_deduplicated_axes(chunks, dedup_threshold=0.78)
+    assert len(axes) == 2
+    assert axes[0].seed.embedding_id == 1
+    assert len(axes[0].members) == 1
+    assert axes[1].seed.embedding_id == 2
+    assert [m[0].embedding_id for m in axes[1].members] == [2, 3]
+
+
+def test_discover_axis_edges_creates_both_whole_and_chunk_axis_edges() -> None:
+    n1 = UUID("00000000-0000-0000-0000-000000000001")
+    n2 = UUID("00000000-0000-0000-0000-000000000002")
+
+    whole_rows = [
+        (n1, [1.0, 0.0, 0.0]),
+        (n2, [0.9, 0.43589, 0.0]),
+    ]
+    chunk_rows = [
+        SimpleNamespace(id=10, node_id=n1, chunk_index=0, start_line=0, end_line=2, chunk_text="پاراگراف الف", vector=[1.0, 0.0, 0.0]),
+        SimpleNamespace(id=11, node_id=n2, chunk_index=0, start_line=0, end_line=2, chunk_text="پاراگراف ب", vector=[0.95, 0.31225, 0.0]),
+    ]
+
+    mock_db = MagicMock()
+    mock_db.execute.return_value.all.side_effect = [
+        whole_rows,
+        chunk_rows,
+        [],  # existing AI edge keys
+    ]
+
+    settings = Settings(
+        axis_dedup_threshold=0.78,
+        axis_whole_floor=0.68,
+        axis_chunk_floor=0.68,
+    )
+    created = discover_axis_edges_for_node(mock_db, n2, settings)
+    assert created == 2
+    added = [c.args[0] for c in mock_db.add.call_args_list]
+    modes = {e.discovery_mode for e in added}
+    assert modes == {"whole_on_axes", "chunk_on_axes"}
+    chunk_edge = next(e for e in added if e.discovery_mode == "chunk_on_axes")
+    assert chunk_edge.evidence["chunk_source"]["text"] == "پاراگراف الف"
+    assert chunk_edge.evidence["chunk_target"]["text"] == "پاراگراف ب"

@@ -6,13 +6,13 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.base import get_db
 from app.db.models import Concept, Dimension, Edge, Node, NodeEmbedding
-from app.routers import concepts, dimensions, edges, graph, lab, notes
+from app.routers import concepts, dimensions, edges, graph, notes
 
 settings = get_settings()
 
 app = FastAPI(
     title="Ænima API",
-    version="0.3.0",
+    version="0.4.0",
     description="Personal emotional-conceptual graph API.",
 )
 
@@ -29,7 +29,6 @@ app.include_router(graph.router)
 app.include_router(dimensions.router)
 app.include_router(concepts.router)
 app.include_router(edges.router)
-app.include_router(lab.router)
 
 
 @app.get("/api/health")
@@ -37,14 +36,14 @@ def health(db: Session = Depends(get_db)) -> dict:
     """Verify PostgreSQL connectivity and return basic entity counts."""
     db.execute(text("SELECT 1"))
     node_count = db.scalar(select(func.count()).select_from(Node)) or 0
-    embedded_count = (
-        db.scalar(
-            select(func.count(func.distinct(NodeEmbedding.node_id))).where(
-                NodeEmbedding.model == settings.gemini_embedding_model
-            )
-        )
-        or 0
+    ready_subquery = (
+        select(NodeEmbedding.node_id)
+        .where(NodeEmbedding.model == settings.gemini_embedding_model)
+        .group_by(NodeEmbedding.node_id)
+        .having(func.count(func.distinct(NodeEmbedding.kind)) == 2)
+        .subquery()
     )
+    embedded_count = db.scalar(select(func.count()).select_from(ready_subquery)) or 0
     counts = {
         "nodes": node_count,
         "edges": db.scalar(select(func.count()).select_from(Edge)) or 0,
@@ -58,5 +57,6 @@ def health(db: Session = Depends(get_db)) -> dict:
         "env": settings.app_env,
         "database": "connected",
         "embedding_model": settings.gemini_embedding_model,
+        "chunking_model": settings.gemini_chunking_model,
         "counts": counts,
     }

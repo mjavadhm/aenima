@@ -131,14 +131,19 @@ CREATE TABLE node_embeddings (
     id BIGSERIAL PRIMARY KEY,
     node_id UUID NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
     model VARCHAR(100) NOT NULL,
+    kind VARCHAR(24) NOT NULL DEFAULT 'whole' CHECK (kind IN ('whole', 'llm_chunk')),
     chunk_index INTEGER NOT NULL DEFAULT 0 CHECK (chunk_index >= 0),
+    start_line INTEGER,
+    end_line INTEGER,
+    chunk_text TEXT,
     dimensions INTEGER NOT NULL CHECK (dimensions > 0),
     vector REAL[] NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT uq_node_embeddings_node_model_chunk UNIQUE (node_id, model, chunk_index)
+    CONSTRAINT uq_node_embeddings_node_model_kind_chunk UNIQUE (node_id, model, kind, chunk_index)
 );
 
 CREATE INDEX idx_node_embeddings_model ON node_embeddings (model);
+CREATE INDEX idx_node_embeddings_model_kind ON node_embeddings (model, kind);
 
 CREATE TABLE dimensions (
     id SERIAL PRIMARY KEY,
@@ -166,6 +171,9 @@ CREATE TABLE edges (
     target_id UUID NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
     origin VARCHAR(20) NOT NULL CHECK (origin IN ('ai_suggested', 'manual')),
     status VARCHAR(20) NOT NULL CHECK (status IN ('suggested', 'accepted', 'rejected')),
+    discovery_mode VARCHAR(24) CHECK (discovery_mode IN ('whole', 'whole_on_axes', 'chunk_on_axes') OR discovery_mode IS NULL),
+    axis_key VARCHAR(64),
+    evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
     similarity REAL CHECK (similarity >= 0.0 AND similarity <= 1.0),
     dimension_id INTEGER REFERENCES dimensions(id) ON DELETE SET NULL,
     concept_id UUID REFERENCES concepts(id) ON DELETE SET NULL,
@@ -176,8 +184,13 @@ CREATE TABLE edges (
     CHECK (source_id <> target_id)
 );
 
-CREATE UNIQUE INDEX uq_edges_ai_pair
-    ON edges (LEAST(source_id, target_id), GREATEST(source_id, target_id))
+CREATE UNIQUE INDEX uq_edges_ai_pair_mode_axis
+    ON edges (
+        LEAST(source_id, target_id),
+        GREATEST(source_id, target_id),
+        COALESCE(discovery_mode, ''),
+        COALESCE(axis_key, '')
+    )
     WHERE origin = 'ai_suggested';
 
 CREATE INDEX idx_edges_source ON edges (source_id);
@@ -185,6 +198,7 @@ CREATE INDEX idx_edges_target ON edges (target_id);
 CREATE INDEX idx_edges_status ON edges (status);
 CREATE INDEX idx_edges_dimension ON edges (dimension_id);
 CREATE INDEX idx_edges_concept ON edges (concept_id);
+CREATE INDEX idx_edges_discovery_mode ON edges (discovery_mode);
 
 -- ابعاد پیشنهادی اولیه (کاملاً قابل ویرایش یا حذف توسط کاربر)
 INSERT INTO dimensions (name, color, sort_order) VALUES
@@ -205,9 +219,11 @@ INSERT INTO dimensions (name, color, sort_order) VALUES
    - **مدیریت متن‌های طولانی‌تر از پنجرهٔ مدل (`8192` توکن در `gemini-embedding-2`):** متن اصلی همیشه یکپارچه در `nodes` می‌ماند؛ اما اگر هنگام ساخت بردار حجم متن از پنجرهٔ مدل بیشتر شود، تا **آخرین سرخط/پاراگراف (`\n`) پیش از پر شدن پنجره** شکسته می‌شود و هر بخش با `chunk_index` مستقل در `node_embeddings` ذخیره می‌گردد.
    - اگر درخواست به گوگل خطا خورد (مثلاً Rate Limit یا Timeout)، نود بدون ردیفِ بردار در `node_embeddings` باقی می‌ماند و کاربر می‌تواند بعداً با مکانیزم Retry (یا کار زمان‌بندی‌شده) بردارهای جاافتاده را کامل کند.
    - > **نکته برای بهبود آینده (TODO):** تقسیمِ متونِ طولانی روی آخرین سرخط پیش از سقف پنجره یک راه‌حل سادهٔ اولیه است تا از شکستن ناگهانی وسط پاراگراف جلوگیری شود. در گام‌های بعدی باید روش دقیق‌تری (مثل هم‌پوشانی معنایی بین چانک‌ها یا تجمیع بهتر بردارهای چندبخشی) جایگزین یا بهینه‌سازی شود.
-3. **کشف یال‌های خام (`suggested`):** بلافاصله پس از ذخیرهٔ بردار(ها)، شباهت کسینوسی با سایر نودهای دارای بردار از همان مدل در بک‌اند (`numpy`) محاسبه می‌شود. وقتی یک نود بیش از یک بردار (چانک) داشته باشد، **بیشترین (`max`) شباهت** میان جفت بردارهای دو نود ملاک قرار می‌گیرد تا برای هر جفت نود همچنان حداکثر یک یال پیشنهادی ساخته شود.
-4. **ذخیره با آستانهٔ پایه:** برای جفت‌هایی که شباهت آن‌ها از کفِ پایه (مثلاً `0.45` و حداکثر تا `K` همسایهٔ برتر، مثلاً ۱۵ نود) بیشتر است و قبلاً رکورد `origin = 'ai_suggested'` نداشته‌اند، یال‌هایی با `status = 'suggested'` و نمرهٔ `similarity` ساخته می‌شود.
-   - ذخیره از کفِ پایه باعث می‌شود تغییر **اسلایدر حساسیت** در رابط کاربری (مثلاً بین `0.50` تا `0.90`) آنی باشد و نیاز به تماس مجدد با API گوگل نداشته باشد.
+3. **کشف یال‌های خام در ۳ حالت (`suggested`):** بلافاصله پس از ذخیرهٔ بردار کل (`kind = 'whole'`) و چانک‌های استخراج‌شده توسط `gemini-3.5-flash-lite` بدون تغییر متن (`kind = 'llm_chunk'`)، سه حالت کشف اجرا می‌شود:
+   - **`whole` (کل به کل):** شباهت کسینوسی بین بردارهای کلِ نوشته‌ها.
+   - **`whole_on_axes` (کل نود × محور):** چانک‌های LLM محورهای یکتاسازی‌شده (آستانهٔ ادغام `0.78`) را می‌سازند و بردار کل هر نوشته با محورها سنجیده می‌شود.
+   - **`chunk_on_axes` (چانک × محور):** چانک‌های نوشته‌ها با محورهای یکتاسازی‌شده مقایسه می‌شوند و امکان کشف چندین یال مجزا بین دو نود را همراه با شواهد دقیقِ `evidence` فراهم می‌کنند.
+4. **ذخیره با آستانهٔ پایه:** یال‌های `suggested` هر حالت از کفِ پایه ذخیره می‌شوند تا جابه‌جایی اسلایدر حساسیت و تغییر حالت کشف در رابط کاربری کاملاً آنی باشد. یال‌های `accepted` و `manual` همیشه مستقل از حالت کشف در گراف باقی می‌مانند.
 
 ### ب) فلوی گراف، فیلترها و معنادهی (`Graph & Edge Review`)
 1. **واکشی گراف (`GET /api/graph`):** فرانت‌اند با پارامترهای فیلتر درخواست می‌زند:

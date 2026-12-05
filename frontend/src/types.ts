@@ -1,6 +1,15 @@
 export type OccurredPrecision = "exact" | "day" | "month" | "year";
 export type EdgeOrigin = "ai_suggested" | "manual";
 export type EdgeStatus = "suggested" | "accepted" | "rejected";
+export type DiscoveryMode = "whole" | "whole_on_axes" | "chunk_on_axes";
+
+export interface NoteChunkItem {
+  id: number;
+  chunk_index: number;
+  start_line: number | null;
+  end_line: number | null;
+  text: string;
+}
 
 export interface NoteItem {
   id: string;
@@ -70,12 +79,31 @@ export interface GraphNode {
   created_at: string;
 }
 
+export interface EdgeChunkEvidence {
+  text: string;
+  start_line?: number | null;
+  end_line?: number | null;
+}
+
+export interface EdgeEvidence {
+  axis_text?: string;
+  axis_start_line?: number | null;
+  axis_end_line?: number | null;
+  source_score?: number;
+  target_score?: number;
+  chunk_source?: EdgeChunkEvidence;
+  chunk_target?: EdgeChunkEvidence;
+}
+
 export interface GraphEdge {
   id: string;
   source_id: string;
   target_id: string;
   origin: EdgeOrigin;
   status: EdgeStatus;
+  discovery_mode: DiscoveryMode | null;
+  axis_key: string | null;
+  evidence: EdgeEvidence;
   similarity: number | null;
   dimension_id: number | null;
   dimension_name: string | null;
@@ -85,6 +113,11 @@ export interface GraphEdge {
   note: string | null;
   intensity: number | null;
   created_at: string;
+}
+
+export interface NoteDetailItem extends NoteItem {
+  edges: GraphEdge[];
+  chunks: NoteChunkItem[];
 }
 
 export interface CreateEdgePayload {
@@ -124,6 +157,7 @@ export interface HealthResponse {
   status: string;
   database: string;
   embedding_model: string;
+  chunking_model?: string;
   counts: {
     nodes: number;
     edges: number;

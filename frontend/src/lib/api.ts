@@ -3,9 +3,11 @@ import type {
   CreateEdgePayload,
   CreateNotePayload,
   DimensionItem,
+  DiscoveryMode,
   GraphEdge,
   GraphResponse,
   HealthResponse,
+  NoteDetailItem,
   NoteItem,
   SyncEmbeddingsResponse,
   UpdateEdgePayload,
@@ -54,6 +56,10 @@ export function fetchNotes(isExceptionOnly = false): Promise<NoteItem[]> {
   return requestJson<NoteItem[]>(`/api/notes${query ? `?${query}` : ""}`);
 }
 
+export function fetchNoteDetail(noteId: string): Promise<NoteDetailItem> {
+  return requestJson<NoteDetailItem>(`/api/notes/${noteId}`);
+}
+
 export function createNote(payload: CreateNotePayload): Promise<NoteItem> {
   return requestJson<NoteItem>("/api/notes", {
     method: "POST",
@@ -74,9 +80,13 @@ export function deleteNote(noteId: string): Promise<void> {
   });
 }
 
-export function fetchGraph(minSimilarity = 0.65): Promise<GraphResponse> {
+export function fetchGraph(
+  minSimilarity = 0.65,
+  discoveryMode: DiscoveryMode = "chunk_on_axes"
+): Promise<GraphResponse> {
   const params = new URLSearchParams({
     min_similarity: minSimilarity.toFixed(2),
+    discovery_mode: discoveryMode,
     status: "all",
   });
   return requestJson<GraphResponse>(`/api/graph?${params.toString()}`);

@@ -7,15 +7,16 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.base import get_db
 from app.db.models import Edge, Node
-from app.routers.notes import get_embedding_chunk_counts
+from app.routers.notes import get_embedding_kind_counts
 from app.schemas import (
+    DiscoveryModeType,
     GraphMetaOut,
     GraphNodeOut,
     GraphResponse,
     GraphStatusFilter,
     SyncEmbeddingsOut,
 )
-from app.services.discovery import discover_suggested_edges
+from app.services.discovery import discover_all_modes
 from app.services.edge_presenter import serialize_edges
 from app.services.embeddings import embed_and_store_node
 
@@ -42,19 +43,21 @@ def _build_node_label(node: Node) -> str:
 
 @router.get("/api/graph", response_model=GraphResponse)
 def get_graph(
-    min_similarity: float = Query(default=0.75, ge=0.0, le=1.0),
+    min_similarity: float = Query(default=0.78, ge=0.0, le=1.0),
+    discovery_mode: DiscoveryModeType = Query(default="chunk_on_axes"),
     status: GraphStatusFilter = Query(default="all"),
     db: Session = Depends(get_db),
 ) -> GraphResponse:
-    """Return graph nodes and active edges filtered by similarity threshold and status."""
+    """Return graph nodes and active edges filtered by discovery mode, similarity, and status."""
     settings = get_settings()
     nodes = db.scalars(
         select(Node).order_by(Node.occurred_at.desc(), Node.created_at.desc())
     ).all()
-    chunk_counts = get_embedding_chunk_counts(db, settings.gemini_embedding_model)
+    kind_counts = get_embedding_kind_counts(db, settings.gemini_embedding_model)
 
     suggested_clause = and_(
         Edge.status == "suggested",
+        Edge.discovery_mode == discovery_mode,
         Edge.similarity.is_not(None),
         Edge.similarity >= min_similarity,
     )
@@ -74,8 +77,8 @@ def get_graph(
     graph_nodes: list[GraphNodeOut] = []
     embedded_nodes = 0
     for node in nodes:
-        chunks = chunk_counts.get(node.id, 0)
-        has_emb = chunks > 0
+        whole_count, llm_count = kind_counts.get(node.id, (0, 0))
+        has_emb = whole_count > 0 and llm_count > 0
         if has_emb:
             embedded_nodes += 1
         graph_nodes.append(
@@ -90,7 +93,7 @@ def get_graph(
                 impact=node.impact,
                 is_exception=node.is_exception,
                 has_embedding=has_emb,
-                embedding_chunk_count=chunks,
+                embedding_chunk_count=llm_count,
                 created_at=node.created_at,
             )
         )
@@ -109,25 +112,22 @@ def get_graph(
 
 @router.post("/api/system/sync-embeddings", response_model=SyncEmbeddingsOut)
 def sync_missing_embeddings(db: Session = Depends(get_db)) -> SyncEmbeddingsOut:
-    """Backfill embeddings and suggested edges for any nodes missing vectors for the active model."""
+    """Backfill whole + LLM-chunk embeddings and 3-mode edges for notes missing either kind."""
     settings = get_settings()
-    chunk_counts = get_embedding_chunk_counts(db, settings.gemini_embedding_model)
+    kind_counts = get_embedding_kind_counts(db, settings.gemini_embedding_model)
     all_nodes = db.scalars(select(Node).order_by(Node.created_at.asc())).all()
-    missing_nodes = [node for node in all_nodes if chunk_counts.get(node.id, 0) == 0]
+    missing_nodes = [
+        node
+        for node in all_nodes
+        if kind_counts.get(node.id, (0, 0))[0] == 0 or kind_counts.get(node.id, (0, 0))[1] == 0
+    ]
 
     succeeded = 0
     failed = 0
     for node in missing_nodes:
         try:
-            chunks = embed_and_store_node(db, node, settings)
-            if chunks > 0:
-                discover_suggested_edges(
-                    db=db,
-                    node_id=node.id,
-                    model=settings.gemini_embedding_model,
-                    base_floor=settings.similarity_base_floor,
-                    top_k=settings.similarity_top_k,
-                )
+            embed_and_store_node(db, node, settings)
+            discover_all_modes(db, node.id, settings)
             succeeded += 1
         except Exception:
             db.rollback()

@@ -37,6 +37,9 @@ def serialize_edges(db: Session, edges: list[Edge]) -> list[EdgeSummaryOut]:
                 target_id=edge.target_id,
                 origin=edge.origin,  # type: ignore[arg-type]
                 status=edge.status,  # type: ignore[arg-type]
+                discovery_mode=edge.discovery_mode,  # type: ignore[arg-type]
+                axis_key=edge.axis_key,
+                evidence=edge.evidence or {},
                 similarity=edge.similarity,
                 dimension_id=edge.dimension_id,
                 dimension_name=dim.name if dim else None,

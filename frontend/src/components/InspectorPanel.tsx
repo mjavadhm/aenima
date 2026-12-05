@@ -157,6 +157,21 @@ export function InspectorPanel({
       }
     };
 
+    const modeSubtitle =
+      selectedEdge.origin === "manual"
+        ? "ایجادشده به‌صورت دستی"
+        : selectedEdge.discovery_mode === "chunk_on_axes"
+          ? `چانک × محور${closeness !== null ? ` (${closeness}٪)` : ""}`
+          : selectedEdge.discovery_mode === "whole_on_axes"
+            ? `کل نود × محور${closeness !== null ? ` (${closeness}٪)` : ""}`
+            : closeness !== null
+              ? `شباهت کل نوشته (${closeness}٪)`
+              : "پیشنهاد سیستم";
+
+    const ev = selectedEdge.evidence ?? {};
+    const hasChunkEvidence = Boolean(ev.chunk_source?.text && ev.chunk_target?.text);
+    const hasAxisEvidence = Boolean(ev.axis_text);
+
     return (
       <div className="inspector">
         <div className="inspector-header">
@@ -164,18 +179,41 @@ export function InspectorPanel({
             <h3 className="inspector-title">
               {selectedEdge.status === "accepted" ? "پیوند معنادار" : "پیوند خام کشف‌شده"}
             </h3>
-            <p className="inspector-subtitle">
-              {selectedEdge.origin === "manual"
-                ? "ایجادشده به‌صورت دستی"
-                : closeness !== null
-                  ? `نزدیکی معنایی ${closeness} درصد`
-                  : "پیشنهاد سیستم"}
-            </p>
+            <p className="inspector-subtitle">{modeSubtitle}</p>
           </div>
           <button type="button" className="ghost-btn" onClick={onClose}>
             بستن
           </button>
         </div>
+
+        {(hasChunkEvidence || hasAxisEvidence) && (
+          <div className="evidence-card">
+            {hasChunkEvidence ? (
+              <>
+                <span className="evidence-title">بخش‌های هم‌جهتِ کشف‌شده</span>
+                <div className="evidence-chunk">
+                  <span className="evidence-label">{sourceNode?.title || sourceNode?.label || "نوشته اول"}</span>
+                  <p className="evidence-body">{ev.chunk_source?.text}</p>
+                </div>
+                <div className="evidence-chunk">
+                  <span className="evidence-label">{targetNode?.title || targetNode?.label || "نوشته دوم"}</span>
+                  <p className="evidence-body">{ev.chunk_target?.text}</p>
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="evidence-title">بذرِ محور کشف‌شده</span>
+                <p className="evidence-body">{ev.axis_text}</p>
+                {ev.source_score !== undefined && ev.target_score !== undefined && (
+                  <span className="note-row-date">
+                    تطابق کل دو نوشته با این محور: {toPersianDigits(Math.round(ev.source_score * 100))}٪ و{" "}
+                    {toPersianDigits(Math.round(ev.target_score * 100))}٪
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        )}
 
         <form className="edge-review-form" onSubmit={handleAcceptEdge}>
           <EdgeAnnotationFields
