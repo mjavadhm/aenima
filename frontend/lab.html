@@ -16,7 +16,7 @@
       <header class="topbar">
         <div class="wordmark">
           <h1 class="wordmark-title">Ænima Lab</h1>
-          <span class="wordmark-epigraph">کشف چندیالی با چانک‌بندی LLM</span>
+          <span class="wordmark-epigraph">آزمایش محورهای چانک‌ساخته</span>
         </div>
         <div class="topbar-actions">
           <span id="lab-models" class="presence"></span>
@@ -27,7 +27,7 @@
       <main class="studio-layout">
         <aside class="desk-pane is-mobile-visible">
           <div class="desk-body" id="lab-sidebar">
-            <p class="empty-copy">در حال چانک‌بندی نوشته‌ها با Gemini و محاسبه شباهت...</p>
+            <p class="empty-copy">در حال دریافت چانک‌ها و بردارها...</p>
           </div>
         </aside>
 
@@ -35,28 +35,33 @@
           <section class="graph-stage">
             <div class="graph-toolbar">
               <div class="slider-group">
+                <div class="segmented-row" style="width: auto" role="group" aria-label="حالت اتصال">
+                  <button type="button" id="mode-whole" class="seg-btn is-active">
+                    کل نود × محور (V_note)
+                  </button>
+                  <button type="button" id="mode-chunk" class="seg-btn">
+                    چانک × محور (V_chunk)
+                  </button>
+                </div>
+
                 <label for="lab-threshold" class="slider-label">
-                  آستانهٔ اتصال چانک‌ها (<span id="lab-thresh-label">۷۸٪</span>)
+                  آستانه (<span id="lab-thresh-label">۷۵٪</span>)
                 </label>
                 <div class="slider-track-wrap">
-                  <span class="slider-end">۷۲٪</span>
+                  <span class="slider-end">۷۰٪</span>
                   <input
                     id="lab-threshold"
                     type="range"
-                    min="0.72"
+                    min="0.70"
                     max="0.86"
                     step="0.01"
-                    value="0.78"
+                    value="0.75"
                   />
                   <span class="slider-end">۸۶٪</span>
                 </div>
               </div>
 
               <div class="graph-toolbar-meta">
-                <label class="exception-toggle" style="font-size: 0.82rem">
-                  <input id="lab-dedup-toggle" type="checkbox" checked />
-                  <span>یکتاسازی محورها</span>
-                </label>
                 <span id="lab-summary" class="graph-summary"></span>
               </div>
             </div>

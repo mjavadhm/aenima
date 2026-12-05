@@ -29,6 +29,12 @@ interface LabChunkPair {
   similarity: number;
 }
 
+interface NoteChunkScore {
+  note_id: string;
+  cid: string;
+  similarity: number;
+}
+
 interface LabSnapshot {
   models: {
     chunking?: string;
@@ -37,6 +43,7 @@ interface LabSnapshot {
   notes: LabNote[];
   chunks: LabChunk[];
   chunk_pairs: LabChunkPair[];
+  note_chunk_scores: NoteChunkScore[];
 }
 
 interface DiscoveredEdge {
@@ -44,8 +51,11 @@ interface DiscoveredEdge {
   source: string;
   target: string;
   similarity: number;
+  sourceScore: number;
+  targetScore: number;
   color: string;
   axisTitle: string;
+  axisSeed: LabChunk;
   chunkA: LabChunk;
   chunkB: LabChunk;
 }
@@ -54,8 +64,10 @@ interface SharedAxis {
   id: string;
   seed: LabChunk;
   color: string;
-  members: Array<{ chunk: LabChunk; simToSeed: number }>;
+  noteMatches: Array<{ note: LabNote; score: number; matchedChunk?: LabChunk }>;
 }
+
+type MatchMode = "whole" | "chunk";
 
 const AXIS_COLORS = [
   "#d4a359",
@@ -77,118 +89,166 @@ function esc(value: string): string {
 
 let snapshot: LabSnapshot | null = null;
 let cy: Core | null = null;
+let matchMode: MatchMode = "whole";
 let selectedNoteId: string | null = null;
 let selectedEdgeId: string | null = null;
 let currentEdges: DiscoveredEdge[] = [];
 let currentAxes: SharedAxis[] = [];
+let totalUniqueAxes = 0;
 
 function pairKey(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
 
-function computeGraphModel(threshold: number, deduplicate: boolean): {
-  axes: SharedAxis[];
-  edges: DiscoveredEdge[];
-} {
-  if (!snapshot) return { axes: [], edges: [] };
-
-  const chunkByCid = new Map(snapshot.chunks.map((c) => [c.cid, c]));
+function buildUniqueAxes(dedupThreshold: number): Array<{ seed: LabChunk; members: LabChunk[] }> {
+  if (!snapshot) return [];
   const simLookup = new Map<string, number>();
   for (const pair of snapshot.chunk_pairs) {
     simLookup.set(pairKey(pair.a_cid, pair.b_cid), pair.similarity);
   }
 
-  if (!deduplicate) {
-    const rawEdges: DiscoveredEdge[] = [];
-    snapshot.chunk_pairs
-      .filter((p) => p.similarity >= threshold)
-      .forEach((p, idx) => {
-        const chunkA = chunkByCid.get(p.a_cid);
-        const chunkB = chunkByCid.get(p.b_cid);
-        if (!chunkA || !chunkB) return;
-        rawEdges.push({
-          id: `raw:${p.a_cid}:${p.b_cid}`,
-          source: p.a_note_id,
-          target: p.b_note_id,
-          similarity: p.similarity,
-          color: AXIS_COLORS[idx % AXIS_COLORS.length],
-          axisTitle: `${chunkA.cid} و ${chunkB.cid}`,
-          chunkA,
-          chunkB,
-        });
-      });
-    return { axes: [], edges: rawEdges };
-  }
-
-  // Deduplicated axis / proto-concept discovery:
-  // Chunks from the same note never collapse into each other before cross-note matching.
-  const allAxes: SharedAxis[] = [];
+  const axes: Array<{ seed: LabChunk; members: LabChunk[] }> = [];
   for (const chunk of snapshot.chunks) {
-    let bestAxis: SharedAxis | null = null;
+    let bestAxis: { seed: LabChunk; members: LabChunk[] } | null = null;
     let bestSim = -1;
-
-    for (const axis of allAxes) {
+    for (const axis of axes) {
       if (axis.seed.note_id === chunk.note_id) continue;
       const s = simLookup.get(pairKey(chunk.cid, axis.seed.cid)) ?? -1;
-      if (s >= threshold && s > bestSim) {
+      if (s >= dedupThreshold && s > bestSim) {
         bestSim = s;
         bestAxis = axis;
       }
     }
-
     if (bestAxis) {
-      bestAxis.members.push({ chunk, simToSeed: bestSim });
+      bestAxis.members.push(chunk);
     } else {
-      allAxes.push({
-        id: `axis-${allAxes.length + 1}`,
-        seed: chunk,
-        color: AXIS_COLORS[allAxes.length % AXIS_COLORS.length],
-        members: [{ chunk, simToSeed: 1.0 }],
-      });
+      axes.push({ seed: chunk, members: [chunk] });
     }
   }
+  return axes;
+}
 
-  const sharedAxes = allAxes.filter(
-    (axis) => new Set(axis.members.map((m) => m.chunk.note_id)).size >= 2
-  );
+function computeGraphModel(threshold: number): {
+  totalAxes: number;
+  axes: SharedAxis[];
+  edges: DiscoveredEdge[];
+} {
+  if (!snapshot) return { totalAxes: 0, axes: [], edges: [] };
 
-  // Re-assign clean distinct colors to visible shared axes
-  sharedAxes.forEach((axis, idx) => {
-    axis.color = AXIS_COLORS[idx % AXIS_COLORS.length];
-  });
+  const noteById = new Map(snapshot.notes.map((n) => [n.id, n]));
+  const chunkPairLookup = new Map<string, number>();
+  for (const pair of snapshot.chunk_pairs) {
+    chunkPairLookup.set(pairKey(pair.a_cid, pair.b_cid), pair.similarity);
+  }
+  const noteChunkLookup = new Map<string, number>();
+  for (const row of snapshot.note_chunk_scores) {
+    noteChunkLookup.set(`${row.note_id}|${row.cid}`, row.similarity);
+  }
 
+  // Deduplicate chunk seeds at max(0.78, threshold) so duplicate chunks don't spawn duplicate axes.
+  const dedupFloor = Math.max(0.78, threshold);
+  const rawAxes = buildUniqueAxes(dedupFloor);
+  const sharedAxes: SharedAxis[] = [];
   const edges: DiscoveredEdge[] = [];
-  for (const axis of sharedAxes) {
-    // Pick best representative chunk per note in this axis
-    const byNote = new Map<string, { chunk: LabChunk; simToSeed: number }>();
-    for (const m of axis.members) {
-      const existing = byNote.get(m.chunk.note_id);
-      if (!existing || m.simToSeed > existing.simToSeed) {
-        byNote.set(m.chunk.note_id, m);
+
+  for (const rawAxis of rawAxes) {
+    if (matchMode === "whole") {
+      // Whole-note vectors scored against the chunk-derived axis seed!
+      const matches: Array<{ note: LabNote; score: number }> = [];
+      for (const note of snapshot.notes) {
+        const s = noteChunkLookup.get(`${note.id}|${rawAxis.seed.cid}`) ?? 0;
+        if (s >= threshold) {
+          matches.push({ note, score: s });
+        }
       }
-    }
-    const reps = Array.from(byNote.values());
-    for (let i = 0; i < reps.length; i += 1) {
-      for (let j = i + 1; j < reps.length; j += 1) {
-        const a = reps[i].chunk;
-        const b = reps[j].chunk;
-        const pairSim =
-          simLookup.get(pairKey(a.cid, b.cid)) ?? Math.min(reps[i].simToSeed, reps[j].simToSeed);
-        edges.push({
-          id: `${axis.id}:${a.note_id}:${b.note_id}`,
-          source: a.note_id,
-          target: b.note_id,
-          similarity: pairSim,
-          color: axis.color,
-          axisTitle: `محور ${toPersianDigits(sharedAxes.indexOf(axis) + 1)}`,
-          chunkA: a,
-          chunkB: b,
-        });
+      if (matches.length < 2) continue;
+
+      const color = AXIS_COLORS[sharedAxes.length % AXIS_COLORS.length];
+      const axisTitle = `محور ${toPersianDigits(sharedAxes.length + 1)}`;
+      sharedAxes.push({
+        id: `axis-${sharedAxes.length + 1}`,
+        seed: rawAxis.seed,
+        color,
+        noteMatches: matches,
+      });
+
+      for (let i = 0; i < matches.length; i += 1) {
+        for (let j = i + 1; j < matches.length; j += 1) {
+          const a = matches[i];
+          const b = matches[j];
+          edges.push({
+            id: `whole:${rawAxis.seed.cid}:${a.note.id}:${b.note.id}`,
+            source: a.note.id,
+            target: b.note.id,
+            similarity: Math.min(a.score, b.score),
+            sourceScore: a.score,
+            targetScore: b.score,
+            color,
+            axisTitle,
+            axisSeed: rawAxis.seed,
+            chunkA: a.note.chunks[0] ?? rawAxis.seed,
+            chunkB: b.note.chunks[0] ?? rawAxis.seed,
+          });
+        }
+      }
+    } else {
+      // Chunk-to-chunk matching along deduplicated axes
+      const byNote = new Map<string, { chunk: LabChunk; score: number }>();
+      for (const member of rawAxis.members) {
+        const s =
+          member.cid === rawAxis.seed.cid
+            ? 1.0
+            : (chunkPairLookup.get(pairKey(member.cid, rawAxis.seed.cid)) ?? 0);
+        if (s < threshold) continue;
+        const prev = byNote.get(member.note_id);
+        if (!prev || s > prev.score) {
+          byNote.set(member.note_id, { chunk: member, score: s });
+        }
+      }
+      if (byNote.size < 2) continue;
+
+      const color = AXIS_COLORS[sharedAxes.length % AXIS_COLORS.length];
+      const axisTitle = `محور ${toPersianDigits(sharedAxes.length + 1)}`;
+      const entries = Array.from(byNote.values());
+      sharedAxes.push({
+        id: `axis-${sharedAxes.length + 1}`,
+        seed: rawAxis.seed,
+        color,
+        noteMatches: entries
+          .map((e) => ({
+            note: noteById.get(e.chunk.note_id)!,
+            score: e.score,
+            matchedChunk: e.chunk,
+          }))
+          .filter((x) => Boolean(x.note)),
+      });
+
+      for (let i = 0; i < entries.length; i += 1) {
+        for (let j = i + 1; j < entries.length; j += 1) {
+          const ca = entries[i].chunk;
+          const cb = entries[j].chunk;
+          const pairSim =
+            chunkPairLookup.get(pairKey(ca.cid, cb.cid)) ??
+            Math.min(entries[i].score, entries[j].score);
+          edges.push({
+            id: `chunk:${rawAxis.seed.cid}:${ca.note_id}:${cb.note_id}`,
+            source: ca.note_id,
+            target: cb.note_id,
+            similarity: pairSim,
+            sourceScore: entries[i].score,
+            targetScore: entries[j].score,
+            color,
+            axisTitle,
+            axisSeed: rawAxis.seed,
+            chunkA: ca,
+            chunkB: cb,
+          });
+        }
       }
     }
   }
 
-  return { axes: sharedAxes, edges };
+  return { totalAxes: rawAxes.length, axes: sharedAxes, edges };
 }
 
 function renderSidebar() {
@@ -198,40 +258,86 @@ function renderSidebar() {
   if (selectedEdgeId) {
     const edge = currentEdges.find((e) => e.id === selectedEdgeId);
     if (edge) {
-      const noteA = snapshot.notes.find((n) => n.id === edge.chunkA.note_id);
-      const noteB = snapshot.notes.find((n) => n.id === edge.chunkB.note_id);
-      const pct = toPersianDigits(Math.round(edge.similarity * 100));
-      el.innerHTML = `
-        <div class="inspector" style="padding:0">
-          <div class="inspector-header">
-            <div>
-              <h3 class="inspector-title">${esc(edge.axisTitle)} — شباهت ${pct}٪</h3>
-              <p class="inspector-subtitle">دو چانکی که این خط را ساختند</p>
+      const noteA = snapshot.notes.find((n) => n.id === edge.source);
+      const noteB = snapshot.notes.find((n) => n.id === edge.target);
+
+      if (matchMode === "whole") {
+        const pctA = toPersianDigits(Math.round(edge.sourceScore * 100));
+        const pctB = toPersianDigits(Math.round(edge.targetScore * 100));
+        el.innerHTML = `
+          <div class="inspector" style="padding:0">
+            <div class="inspector-header">
+              <div>
+                <h3 class="inspector-title">${esc(edge.axisTitle)} (کل نود × محور)</h3>
+                <p class="inspector-subtitle">ساخته‌شده از چانکِ ${esc(edge.axisSeed.cid)}</p>
+              </div>
+              <button type="button" class="ghost-btn" id="lab-clear-sel">بستن</button>
             </div>
-            <button type="button" class="ghost-btn" id="lab-clear-sel">بستن</button>
-          </div>
-          <div class="pair-stack">
-            <article class="pair-node">
+
+            <article class="pair-node" style="border-color:${edge.color}">
               <div class="pair-node-head">
-                <button type="button" class="link-heading lab-open-note" data-note="${esc(edge.chunkA.note_id)}">
-                  ${esc(edge.chunkA.cid)} — ${esc(noteA?.label ?? "")}
-                </button>
-                <span class="note-row-date">خط ${toPersianDigits(edge.chunkA.start_line + 1)} تا ${toPersianDigits(edge.chunkA.end_line + 1)}</span>
+                <strong style="font-size:0.88rem;color:var(--ochre)">بذرِ محور (${esc(edge.axisSeed.cid)})</strong>
+                <span class="note-row-date">منبع ساخت این یال</span>
               </div>
-              <p class="full-note-body">${esc(edge.chunkA.text)}</p>
+              <p class="full-note-body">${esc(edge.axisSeed.text)}</p>
             </article>
-            <article class="pair-node">
-              <div class="pair-node-head">
-                <button type="button" class="link-heading lab-open-note" data-note="${esc(edge.chunkB.note_id)}">
-                  ${esc(edge.chunkB.cid)} — ${esc(noteB?.label ?? "")}
-                </button>
-                <span class="note-row-date">خط ${toPersianDigits(edge.chunkB.start_line + 1)} تا ${toPersianDigits(edge.chunkB.end_line + 1)}</span>
-              </div>
-              <p class="full-note-body">${esc(edge.chunkB.text)}</p>
-            </article>
+
+            <div class="pair-stack">
+              <article class="pair-node">
+                <div class="pair-node-head">
+                  <button type="button" class="link-heading lab-open-note" data-note="${esc(noteA?.id ?? "")}">
+                    ${esc(noteA?.short_id ?? "")} — ${esc(noteA?.label ?? "")}
+                  </button>
+                  <span class="score-pill">تطابق کل: ${pctA}٪</span>
+                </div>
+                <p class="full-note-body">${esc(noteA?.content ?? "")}</p>
+              </article>
+              <article class="pair-node">
+                <div class="pair-node-head">
+                  <button type="button" class="link-heading lab-open-note" data-note="${esc(noteB?.id ?? "")}">
+                    ${esc(noteB?.short_id ?? "")} — ${esc(noteB?.label ?? "")}
+                  </button>
+                  <span class="score-pill">تطابق کل: ${pctB}٪</span>
+                </div>
+                <p class="full-note-body">${esc(noteB?.content ?? "")}</p>
+              </article>
+            </div>
           </div>
-        </div>
-      `;
+        `;
+      } else {
+        const pct = toPersianDigits(Math.round(edge.similarity * 100));
+        el.innerHTML = `
+          <div class="inspector" style="padding:0">
+            <div class="inspector-header">
+              <div>
+                <h3 class="inspector-title">${esc(edge.axisTitle)} — شباهت ${pct}٪</h3>
+                <p class="inspector-subtitle">دو چانکِ متصل‌شده به یکدیگر</p>
+              </div>
+              <button type="button" class="ghost-btn" id="lab-clear-sel">بستن</button>
+            </div>
+            <div class="pair-stack">
+              <article class="pair-node">
+                <div class="pair-node-head">
+                  <button type="button" class="link-heading lab-open-note" data-note="${esc(edge.chunkA.note_id)}">
+                    ${esc(edge.chunkA.cid)} — ${esc(noteA?.label ?? "")}
+                  </button>
+                  <span class="note-row-date">خط ${toPersianDigits(edge.chunkA.start_line + 1)} تا ${toPersianDigits(edge.chunkA.end_line + 1)}</span>
+                </div>
+                <p class="full-note-body">${esc(edge.chunkA.text)}</p>
+              </article>
+              <article class="pair-node">
+                <div class="pair-node-head">
+                  <button type="button" class="link-heading lab-open-note" data-note="${esc(edge.chunkB.note_id)}">
+                    ${esc(edge.chunkB.cid)} — ${esc(noteB?.label ?? "")}
+                  </button>
+                  <span class="note-row-date">خط ${toPersianDigits(edge.chunkB.start_line + 1)} تا ${toPersianDigits(edge.chunkB.end_line + 1)}</span>
+                </div>
+                <p class="full-note-body">${esc(edge.chunkB.text)}</p>
+              </article>
+            </div>
+          </div>
+        `;
+      }
       bindSidebarActions();
       return;
     }
@@ -259,7 +365,7 @@ function renderSidebar() {
           <div class="inspector-header">
             <div>
               <h3 class="inspector-title">${esc(note.short_id)} — ${esc(note.label)}</h3>
-              <p class="inspector-subtitle">تفکیک‌شده به ${toPersianDigits(note.chunks.length)} چانک توسط LLM (بدون تغییر متن)</p>
+              <p class="inspector-subtitle">تفکیک‌شده به ${toPersianDigits(note.chunks.length)} چانک توسط LLM</p>
             </div>
             <button type="button" class="ghost-btn" id="lab-clear-sel">بستن</button>
           </div>
@@ -271,18 +377,23 @@ function renderSidebar() {
     }
   }
 
+  const modeHint =
+    matchMode === "whole"
+      ? "چانک‌ها فقط بانک محورهای یکتا را می‌سازند؛ سپس بردار کلِ هر نوشته (V_note) با هر محور سنجیده می‌شود."
+      : "مقایسه مستقیم بین چانک‌های نوشته‌ها روی محورهای یکتاشده.";
+
   const axesHtml =
     currentAxes.length > 0
       ? currentAxes
           .map((ax, idx) => {
-            const members = ax.members
-              .map((m) => `${m.chunk.cid} (${toPersianDigits(Math.round(m.simToSeed * 100))}٪)`)
+            const members = ax.noteMatches
+              .map((m) => `${m.note.short_id} (${toPersianDigits(Math.round(m.score * 100))}٪)`)
               .join("، ");
             return `
               <li class="note-list-item" style="padding:0.7rem 0">
                 <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.25rem">
                   <span class="dim-dot" style="background:${ax.color}"></span>
-                  <strong style="font-size:0.9rem">محور ${toPersianDigits(idx + 1)}</strong>
+                  <strong style="font-size:0.9rem">محور ${toPersianDigits(idx + 1)} (بذر: ${esc(ax.seed.cid)})</strong>
                 </div>
                 <div class="note-row-date" style="margin-bottom:0.25rem">${esc(members)}</div>
                 <p class="note-row-excerpt">${esc(ax.seed.text.slice(0, 110))}${ax.seed.text.length > 110 ? "…" : ""}</p>
@@ -290,35 +401,14 @@ function renderSidebar() {
             `;
           })
           .join("")
-      : `<p class="empty-copy">در این آستانه خطی بین نوشته‌ها تشکیل نشد؛ اسلایدر را کمی به سمت ۷۲٪ بکش.</p>`;
-
-  const notesHtml = snapshot.notes
-    .map(
-      (n) => `
-      <li class="note-list-item">
-        <button type="button" class="note-row-btn lab-open-note" data-note="${esc(n.id)}">
-          <div class="note-row-top">
-            <span class="note-row-title">${esc(n.short_id)} — ${esc(n.label)}</span>
-            <span class="tag-muted">${toPersianDigits(n.chunks.length)} چانک</span>
-          </div>
-        </button>
-      </li>
-    `
-    )
-    .join("");
+      : `<p class="empty-copy">در این آستانه محور مشترکی دو نود را وصل نکرد؛ اسلایدر را کمی پایین‌تر بیاور.</p>`;
 
   el.innerHTML = `
     <div class="archive-panel">
       <div>
-        <h3 class="inspector-title" style="margin-bottom:0.35rem">محورهای مشترک در این آستانه</h3>
-        <p class="muted" style="font-size:0.82rem;margin-bottom:0.75rem">
-          روی هر خط توی گراف کلیک کن تا ببینی کدوم چانک‌ها به هم وصل شدن؛ یا روی یک نود بزن تا چانک‌هایش را ببینی.
-        </p>
+        <h3 class="inspector-title" style="margin-bottom:0.35rem">محورهای فعال (${toPersianDigits(currentAxes.length)} از ${toPersianDigits(totalUniqueAxes)} محور یکتا)</h3>
+        <p class="muted" style="font-size:0.82rem;margin-bottom:0.75rem">${modeHint}</p>
         <ul class="note-list">${axesHtml}</ul>
-      </div>
-      <div>
-        <h3 class="inspector-title" style="margin:0.75rem 0 0.5rem">نوشته‌ها (${toPersianDigits(snapshot.notes.length)})</h3>
-        <ul class="note-list">${notesHtml}</ul>
       </div>
     </div>
   `;
@@ -371,14 +461,13 @@ function updateHighlights() {
 function renderGraph(isInitial: boolean) {
   if (!snapshot) return;
   const slider = document.getElementById("lab-threshold") as HTMLInputElement;
-  const dedupBox = document.getElementById("lab-dedup-toggle") as HTMLInputElement;
   const threshold = Number(slider.value);
-  const deduplicate = dedupBox.checked;
 
   document.getElementById("lab-thresh-label")!.textContent =
     toPersianDigits(Math.round(threshold * 100)) + "٪";
 
-  const { axes, edges } = computeGraphModel(threshold, deduplicate);
+  const { totalAxes, axes, edges } = computeGraphModel(threshold);
+  totalUniqueAxes = totalAxes;
   currentAxes = axes;
   currentEdges = edges;
 
@@ -387,7 +476,7 @@ function renderGraph(isInitial: boolean) {
   }
 
   document.getElementById("lab-summary")!.textContent =
-    `${toPersianDigits(snapshot.notes.length)} نوشته، ${toPersianDigits(snapshot.chunks.length)} چانک و ${toPersianDigits(edges.length)} یال`;
+    `${toPersianDigits(snapshot.notes.length)} نوشته، ${toPersianDigits(totalAxes)} محور یکتا و ${toPersianDigits(edges.length)} یال`;
 
   if (!cy) {
     cy = cytoscape({
@@ -499,7 +588,7 @@ function renderGraph(isInitial: boolean) {
       source: e.source,
       target: e.target,
       color: e.color,
-      label: `${toPersianDigits(Math.round(e.similarity * 100))}٪`,
+      label: `${e.axisTitle} (${toPersianDigits(Math.round(e.similarity * 100))}٪)`,
     },
   }));
 
@@ -543,7 +632,22 @@ async function init() {
     renderGraph(true);
 
     document.getElementById("lab-threshold")?.addEventListener("input", () => renderGraph(false));
-    document.getElementById("lab-dedup-toggle")?.addEventListener("change", () => renderGraph(false));
+
+    document.getElementById("mode-whole")?.addEventListener("click", () => {
+      matchMode = "whole";
+      document.getElementById("mode-whole")?.classList.add("is-active");
+      document.getElementById("mode-chunk")?.classList.remove("is-active");
+      selectedEdgeId = null;
+      renderGraph(false);
+    });
+
+    document.getElementById("mode-chunk")?.addEventListener("click", () => {
+      matchMode = "chunk";
+      document.getElementById("mode-chunk")?.classList.add("is-active");
+      document.getElementById("mode-whole")?.classList.remove("is-active");
+      selectedEdgeId = null;
+      renderGraph(false);
+    });
   } catch (err) {
     sidebar.innerHTML = `<div class="inline-error">${esc(
       err instanceof Error ? err.message : "خطا در بارگذاری آزمایشگاه"

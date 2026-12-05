@@ -1,6 +1,5 @@
 import hashlib
 import json
-import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -11,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.base import get_db
-from app.db.models import Node
+from app.db.models import Node, NodeEmbedding
 from app.services.embeddings import EmbeddingError, GeminiEmbeddingClient, GEMINI_API_BASE
 
 router = APIRouter(prefix="/api/lab", tags=["lab"])
@@ -100,15 +99,39 @@ def _extract_llm_chunks(
     return extracted
 
 
+def _load_whole_note_vectors(db: Session, model: str) -> dict[str, np.ndarray]:
+    rows = db.execute(
+        select(NodeEmbedding.node_id, NodeEmbedding.vector)
+        .where(NodeEmbedding.model == model)
+        .order_by(NodeEmbedding.chunk_index.asc())
+    ).all()
+    vectors: dict[str, np.ndarray] = {}
+    for node_id, vec in rows:
+        key = str(node_id)
+        if key not in vectors:
+            arr = np.asarray(vec, dtype=np.float32)
+            norm = float(np.linalg.norm(arr))
+            vectors[key] = arr / norm if norm > 0.0 else arr
+    return vectors
+
+
 @router.get("/snapshot")
 def get_lab_snapshot(db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Return LLM-extracted chunks per note and pairwise chunk similarities on gemini-embedding-2."""
+    """Return LLM-extracted chunks, chunk-to-chunk similarities, and whole-note-to-chunk similarities."""
     settings = get_settings()
     nodes = db.scalars(
         select(Node).order_by(Node.occurred_at.desc(), Node.created_at.desc())
     ).all()
     if not nodes:
-        return {"notes": [], "chunks": [], "chunk_pairs": [], "models": {}}
+        return {
+            "notes": [],
+            "chunks": [],
+            "chunk_pairs": [],
+            "note_chunk_scores": [],
+            "models": {},
+        }
+
+    whole_vectors = _load_whole_note_vectors(db, settings.gemini_embedding_model)
 
     try:
         emb_client = GeminiEmbeddingClient(settings)
@@ -127,6 +150,11 @@ def get_lab_snapshot(db: Session = Depends(get_db)) -> dict[str, Any]:
                 emb_model=settings.gemini_embedding_model,
                 timeout=settings.gemini_timeout_seconds,
             )
+
+            note_vec = whole_vectors.get(str(node.id))
+            if note_vec is None and node.content.strip():
+                note_vec = np.asarray(emb_client.embed_text(node.content), dtype=np.float32)
+                whole_vectors[str(node.id)] = note_vec
 
             note_chunks: list[dict[str, Any]] = []
             for c_idx, ch in enumerate(extracted, start=1):
@@ -157,25 +185,45 @@ def get_lab_snapshot(db: Session = Depends(get_db)) -> dict[str, Any]:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     chunk_pairs: list[dict[str, Any]] = []
-    if len(all_chunks) >= 2:
-        matrix = np.vstack([ch["vec"] for ch in all_chunks])
-        sim_matrix = matrix @ matrix.T
-        for i in range(len(all_chunks)):
-            for j in range(i + 1, len(all_chunks)):
-                if all_chunks[i]["note_id"] == all_chunks[j]["note_id"]:
-                    continue
-                score = float(sim_matrix[i, j])
-                if score >= 0.70:
-                    chunk_pairs.append(
+    note_chunk_scores: list[dict[str, Any]] = []
+
+    if all_chunks:
+        chunk_matrix = np.vstack([ch["vec"] for ch in all_chunks])
+        if len(all_chunks) >= 2:
+            sim_matrix = chunk_matrix @ chunk_matrix.T
+            for i in range(len(all_chunks)):
+                for j in range(i + 1, len(all_chunks)):
+                    if all_chunks[i]["note_id"] == all_chunks[j]["note_id"]:
+                        continue
+                    score = float(sim_matrix[i, j])
+                    if score >= 0.65:
+                        chunk_pairs.append(
+                            {
+                                "a_cid": all_chunks[i]["cid"],
+                                "b_cid": all_chunks[j]["cid"],
+                                "a_note_id": all_chunks[i]["note_id"],
+                                "b_note_id": all_chunks[j]["note_id"],
+                                "similarity": round(score, 4),
+                            }
+                        )
+            chunk_pairs.sort(key=lambda item: -item["similarity"])
+
+        # Whole-note vector vs every chunk-axis vector
+        for note_item in note_payloads:
+            n_vec = whole_vectors.get(note_item["id"])
+            if n_vec is None:
+                continue
+            dots = chunk_matrix @ n_vec
+            for c_idx, ch in enumerate(all_chunks):
+                score = float(dots[c_idx])
+                if score >= 0.65:
+                    note_chunk_scores.append(
                         {
-                            "a_cid": all_chunks[i]["cid"],
-                            "b_cid": all_chunks[j]["cid"],
-                            "a_note_id": all_chunks[i]["note_id"],
-                            "b_note_id": all_chunks[j]["note_id"],
+                            "note_id": note_item["id"],
+                            "cid": ch["cid"],
                             "similarity": round(score, 4),
                         }
                     )
-        chunk_pairs.sort(key=lambda item: -item["similarity"])
 
     return {
         "models": {
@@ -183,8 +231,7 @@ def get_lab_snapshot(db: Session = Depends(get_db)) -> dict[str, Any]:
             "embedding": settings.gemini_embedding_model,
         },
         "notes": note_payloads,
-        "chunks": [
-            {k: v for k, v in ch.items() if k != "vec"} for ch in all_chunks
-        ],
+        "chunks": [{k: v for k, v in ch.items() if k != "vec"} for ch in all_chunks],
         "chunk_pairs": chunk_pairs,
+        "note_chunk_scores": note_chunk_scores,
     }
