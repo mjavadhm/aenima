@@ -1,7 +1,9 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { createNote } from "../lib/api";
 import { toPersianDigits } from "../lib/jalali";
+import { buildGraphHref, buildNoteHref } from "../lib/router";
 import type { NoteItem, OccurredPrecision } from "../types";
+import { AppLink } from "./AppLink";
 import {
   JalaliDateFields,
   type JalaliSelection,
@@ -13,16 +15,45 @@ interface NoteComposerProps {
   onCreated: (note: NoteItem) => void;
 }
 
+const DRAFT_KEY = "aenima:composer-draft";
+
+function loadInitialDraft(): { title: string; content: string } {
+  try {
+    const raw = window.localStorage.getItem(DRAFT_KEY);
+    if (!raw) return { title: "", content: "" };
+    const parsed = JSON.parse(raw) as { title?: string; content?: string };
+    return {
+      title: typeof parsed.title === "string" ? parsed.title : "",
+      content: typeof parsed.content === "string" ? parsed.content : "",
+    };
+  } catch {
+    return { title: "", content: "" };
+  }
+}
+
 export function NoteComposer({ onCreated }: NoteComposerProps) {
-  const [title, setTitle] = useState("");
-  const [content, setContent] = useState("");
+  const initialDraft = loadInitialDraft();
+  const [title, setTitle] = useState(initialDraft.title);
+  const [content, setContent] = useState(initialDraft.content);
   const [timeMode, setTimeMode] = useState<"now" | "past">("now");
   const [jalaliDate, setJalaliDate] = useState<JalaliSelection>(() => buildJalaliSelection());
   const [impact, setImpact] = useState<number | null>(null);
   const [isException, setIsException] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [savedFeedback, setSavedFeedback] = useState(false);
+  const [savedNoteId, setSavedNoteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      if (!title.trim() && !content.trim()) {
+        window.localStorage.removeItem(DRAFT_KEY);
+      } else {
+        window.localStorage.setItem(DRAFT_KEY, JSON.stringify({ title, content }));
+      }
+    } catch {
+      // Ignore storage quota / private mode failures.
+    }
+  }, [title, content]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -30,7 +61,7 @@ export function NoteComposer({ onCreated }: NoteComposerProps) {
 
     setSubmitting(true);
     setError(null);
-    setSavedFeedback(false);
+    setSavedNoteId(null);
 
     try {
       let occurredAt: string | null = null;
@@ -53,11 +84,16 @@ export function NoteComposer({ onCreated }: NoteComposerProps) {
 
       setTitle("");
       setContent("");
+      try {
+        window.localStorage.removeItem(DRAFT_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
       setTimeMode("now");
       setJalaliDate(buildJalaliSelection());
       setImpact(null);
       setIsException(false);
-      setSavedFeedback(true);
+      setSavedNoteId(created.id);
       onCreated(created);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "ثبت نوشته انجام نشد؛ دوباره تلاش کن.");
@@ -89,7 +125,7 @@ export function NoteComposer({ onCreated }: NoteComposerProps) {
           placeholder="بی‌پرده بنویس؛ همین لحظه یا خاطره‌ای که هنوز ردش مانده..."
           onChange={(e) => {
             setContent(e.target.value);
-            if (savedFeedback) setSavedFeedback(false);
+            if (savedNoteId) setSavedNoteId(null);
           }}
         />
       </label>
@@ -156,9 +192,17 @@ export function NoteComposer({ onCreated }: NoteComposerProps) {
         </div>
       )}
 
-      {savedFeedback && (
-        <div className="inline-ok" role="status">
-          ثبت شد. بردار معنایی در پس‌زمینه ساخته می‌شود.
+      {savedNoteId && (
+        <div className="inline-ok inline-ok-row" role="status">
+          <span>ثبت شد. بردار معنایی در پس‌زمینه ساخته می‌شود.</span>
+          <div className="inline-ok-links">
+            <AppLink to={buildNoteHref(savedNoteId)} className="inline-ok-link">
+              مشاهدهٔ نوشته
+            </AppLink>
+            <AppLink to={buildGraphHref({ inspectNodeId: savedNoteId })} className="inline-ok-link">
+              نمایش در گراف
+            </AppLink>
+          </div>
         </div>
       )}
 

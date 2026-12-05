@@ -8,7 +8,9 @@ import {
 } from "../lib/api";
 import { edgeSourceKey, edgeTargetKey } from "../lib/graphPhysics";
 import { formatJalali, toPersianDigits } from "../lib/jalali";
+import { buildEdgeHref, buildNoteHref } from "../lib/router";
 import type { ConceptItem, DimensionItem, GraphEdge, GraphNode } from "../types";
+import { AppLink, NewTabIcon } from "./AppLink";
 import { EdgeAnnotationFields } from "./EdgeAnnotationFields";
 import {
   JalaliDateFields,
@@ -25,6 +27,9 @@ interface InspectorPanelProps {
   edges: GraphEdge[];
   dimensions: DimensionItem[];
   concepts: ConceptItem[];
+  isStandalone?: boolean;
+  standaloneGraphHref?: string;
+  newTabHref?: string;
   onSelectNode: (id: string) => void;
   onSelectEdge: (id: string) => void;
   onDimensionCreated: (dimension: DimensionItem) => void;
@@ -42,6 +47,9 @@ export function InspectorPanel({
   edges,
   dimensions,
   concepts,
+  isStandalone = false,
+  standaloneGraphHref,
+  newTabHref,
   onSelectNode,
   onSelectEdge,
   onDimensionCreated,
@@ -132,9 +140,29 @@ export function InspectorPanel({
                 شباهت چانک به چانک{closeness !== null ? ` (${closeness}٪)` : ""}
               </p>
             </div>
-            <button type="button" className="ghost-btn" onClick={onClose}>
-              بستن
-            </button>
+            <div className="header-btn-group">
+              {isStandalone && standaloneGraphHref ? (
+                <AppLink to={standaloneGraphHref} className="ghost-btn">
+                  در گراف
+                </AppLink>
+              ) : (
+                newTabHref && (
+                  <a
+                    href={newTabHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ghost-btn icon-ghost-btn"
+                    aria-label="باز کردن در تب جدید"
+                    title="باز کردن در تب جدید"
+                  >
+                    <NewTabIcon />
+                  </a>
+                )
+              )}
+              <button type="button" className="ghost-btn" onClick={onClose}>
+                {isStandalone ? "بازگشت" : "بستن"}
+              </button>
+            </div>
           </div>
 
           <div className="pair-stack">
@@ -143,13 +171,17 @@ export function InspectorPanel({
                 chunkNode && (
                   <article key={chunkNode.id} className="pair-node">
                     <div className="pair-node-head">
-                      <button
-                        type="button"
+                      <AppLink
+                        to={buildNoteHref(chunkNode.note_id ?? chunkNode.id)}
+                        onNavigate={
+                          isStandalone
+                            ? undefined
+                            : () => onSelectNode(chunkNode.note_id ?? chunkNode.id)
+                        }
                         className="link-heading"
-                        onClick={() => onSelectNode(chunkNode.note_id ?? chunkNode.id)}
                       >
                         {chunkNode.parent_title || chunkNode.label}
-                      </button>
+                      </AppLink>
                       <span className="note-row-date">
                         {formatJalali(chunkNode.occurred_at, chunkNode.occurred_precision)}
                       </span>
@@ -230,9 +262,29 @@ export function InspectorPanel({
             </h3>
             <p className="inspector-subtitle">{modeSubtitle}</p>
           </div>
-          <button type="button" className="ghost-btn" onClick={onClose}>
-            بستن
-          </button>
+          <div className="header-btn-group">
+            {isStandalone && standaloneGraphHref ? (
+              <AppLink to={standaloneGraphHref} className="ghost-btn">
+                در گراف
+              </AppLink>
+            ) : (
+              newTabHref && (
+                <a
+                  href={newTabHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ghost-btn icon-ghost-btn"
+                  aria-label="باز کردن در تب جدید"
+                  title="باز کردن در تب جدید"
+                >
+                  <NewTabIcon />
+                </a>
+              )
+            )}
+            <button type="button" className="ghost-btn" onClick={onClose}>
+              {isStandalone ? "بازگشت" : "بستن"}
+            </button>
+          </div>
         </div>
 
         {(hasChunkEvidence || hasAxisEvidence) && (
@@ -311,13 +363,15 @@ export function InspectorPanel({
               node && (
                 <article key={node.id} className="pair-node">
                   <div className="pair-node-head">
-                    <button
-                      type="button"
+                    <AppLink
+                      to={buildNoteHref(node.note_id ?? node.id)}
+                      onNavigate={
+                        isStandalone ? undefined : () => onSelectNode(node.id)
+                      }
                       className="link-heading"
-                      onClick={() => onSelectNode(node.id)}
                     >
                       {node.title || node.label}
-                    </button>
+                    </AppLink>
                     <span className="note-row-date">
                       {formatJalali(node.occurred_at, node.occurred_precision)}
                     </span>
@@ -429,6 +483,24 @@ export function InspectorPanel({
           </p>
         </div>
         <div className="header-btn-group">
+          {isStandalone && standaloneGraphHref ? (
+            <AppLink to={standaloneGraphHref} className="ghost-btn">
+              در گراف
+            </AppLink>
+          ) : (
+            newTabHref && (
+              <a
+                href={newTabHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ghost-btn icon-ghost-btn"
+                aria-label="باز کردن در تب جدید"
+                title="باز کردن در تب جدید"
+              >
+                <NewTabIcon />
+              </a>
+            )
+          )}
           {onToggleFocus && (
             <button
               type="button"
@@ -439,13 +511,13 @@ export function InspectorPanel({
             </button>
           )}
           {isChunkNode ? (
-            <button
-              type="button"
+            <AppLink
+              to={buildNoteHref(parentNoteUuid)}
+              onNavigate={isStandalone ? undefined : () => onSelectNode(parentNoteUuid)}
               className="ghost-btn"
-              onClick={() => onSelectNode(parentNoteUuid)}
             >
               نوشتهٔ مادر
-            </button>
+            </AppLink>
           ) : (
             <>
               {!isEditingNode && (
@@ -476,7 +548,7 @@ export function InspectorPanel({
             </>
           )}
           <button type="button" className="ghost-btn" onClick={onClose}>
-            بستن
+            {isStandalone ? "بازگشت" : "بستن"}
           </button>
         </div>
       </div>
@@ -696,10 +768,10 @@ export function InspectorPanel({
                   : null;
               return (
                 <li key={edge.id}>
-                  <button
-                    type="button"
+                  <AppLink
+                    to={buildEdgeHref(edge.id)}
+                    onNavigate={isStandalone ? undefined : () => onSelectEdge(edge.id)}
                     className="connection-btn"
-                    onClick={() => onSelectEdge(edge.id)}
                   >
                     <span className="connection-main">
                       {edge.dimension_color && (
@@ -719,7 +791,7 @@ export function InspectorPanel({
                             ? `خام ${pct}٪`
                             : "خام"}
                     </span>
-                  </button>
+                  </AppLink>
                 </li>
               );
             })}

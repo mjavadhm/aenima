@@ -1,12 +1,12 @@
 import { formatJalali } from "../lib/jalali";
+import { buildArchiveHref, buildNoteHref } from "../lib/router";
 import type { NoteItem } from "../types";
+import { AppLink, NewTabIcon } from "./AppLink";
 
 interface NoteListPanelProps {
   notes: NoteItem[];
   selectedNodeId: string | null;
   exceptionOnly: boolean;
-  onToggleExceptionOnly: (next: boolean) => void;
-  onSelectNode: (id: string) => void;
 }
 
 function getExcerpt(note: NoteItem): string {
@@ -18,28 +18,26 @@ export function NoteListPanel({
   notes,
   selectedNodeId,
   exceptionOnly,
-  onToggleExceptionOnly,
-  onSelectNode,
 }: NoteListPanelProps) {
   const visibleNotes = exceptionOnly ? notes.filter((note) => note.is_exception) : notes;
 
   return (
     <div className="archive-panel">
       <div className="archive-filters">
-        <button
-          type="button"
+        <AppLink
+          to={buildArchiveHref(false)}
+          replace
           className={`filter-pill ${!exceptionOnly ? "is-active" : ""}`}
-          onClick={() => onToggleExceptionOnly(false)}
         >
           همهٔ نوشته‌ها
-        </button>
-        <button
-          type="button"
+        </AppLink>
+        <AppLink
+          to={buildArchiveHref(true)}
+          replace
           className={`filter-pill ${exceptionOnly ? "is-active" : ""}`}
-          onClick={() => onToggleExceptionOnly(true)}
         >
           فقط لحظه‌های استثنا
-        </button>
+        </AppLink>
       </div>
 
       {visibleNotes.length === 0 ? (
@@ -52,13 +50,13 @@ export function NoteListPanel({
         <ul className="note-list">
           {visibleNotes.map((note) => {
             const isSelected = note.id === selectedNodeId;
+            const noteHref = buildNoteHref(note.id);
             return (
-              <li key={note.id} className="note-list-item">
-                <button
-                  type="button"
-                  className={`note-row-btn ${isSelected ? "is-selected" : ""}`}
-                  onClick={() => onSelectNode(note.id)}
-                >
+              <li
+                key={note.id}
+                className={`note-list-item note-row-card ${isSelected ? "is-selected" : ""}`}
+              >
+                <AppLink to={noteHref} className="note-row-link">
                   <div className="note-row-top">
                     <span className="note-row-title">
                       {note.title || getExcerpt(note).slice(0, 48)}
@@ -72,7 +70,17 @@ export function NoteListPanel({
                   <span className="note-row-date">
                     {formatJalali(note.occurred_at, note.occurred_precision)}
                   </span>
-                </button>
+                </AppLink>
+                <a
+                  href={noteHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="note-row-newtab"
+                  aria-label="باز کردن نوشته در تب جدید"
+                  title="باز کردن در تب جدید"
+                >
+                  <NewTabIcon />
+                </a>
               </li>
             );
           })}

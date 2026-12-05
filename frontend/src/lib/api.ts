@@ -4,6 +4,7 @@ import type {
   CreateNotePayload,
   DimensionItem,
   DiscoveryMode,
+  EdgeDetailItem,
   GraphEdge,
   GraphFilterState,
   GraphResponse,
@@ -15,6 +16,7 @@ import type {
   UpdateEdgePayload,
   UpdateNotePayload,
 } from "../types";
+import { notifyWorkspaceChanged } from "./tabSync";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -62,24 +64,33 @@ export function fetchNoteDetail(noteId: string): Promise<NoteDetailItem> {
   return requestJson<NoteDetailItem>(`/api/notes/${noteId}`);
 }
 
-export function createNote(payload: CreateNotePayload): Promise<NoteItem> {
-  return requestJson<NoteItem>("/api/notes", {
+export function fetchEdgeDetail(edgeId: string): Promise<EdgeDetailItem> {
+  return requestJson<EdgeDetailItem>(`/api/edges/${edgeId}`);
+}
+
+export async function createNote(payload: CreateNotePayload): Promise<NoteItem> {
+  const created = await requestJson<NoteItem>("/api/notes", {
     method: "POST",
     body: JSON.stringify(payload),
   });
+  notifyWorkspaceChanged("note-created");
+  return created;
 }
 
-export function updateNote(noteId: string, payload: UpdateNotePayload): Promise<NoteItem> {
-  return requestJson<NoteItem>(`/api/notes/${noteId}`, {
+export async function updateNote(noteId: string, payload: UpdateNotePayload): Promise<NoteItem> {
+  const updated = await requestJson<NoteItem>(`/api/notes/${noteId}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
   });
+  notifyWorkspaceChanged("note-updated");
+  return updated;
 }
 
-export function deleteNote(noteId: string): Promise<void> {
-  return requestJson<void>(`/api/notes/${noteId}`, {
+export async function deleteNote(noteId: string): Promise<void> {
+  await requestJson<void>(`/api/notes/${noteId}`, {
     method: "DELETE",
   });
+  notifyWorkspaceChanged("note-deleted");
 }
 
 export function fetchGraph(
@@ -125,28 +136,32 @@ export function fetchGraph(
   return requestJson<GraphResponse>(`/api/graph?${params.toString()}`);
 }
 
-export function syncMissingEmbeddings(): Promise<SyncEmbeddingsResponse> {
-  return requestJson<SyncEmbeddingsResponse>("/api/system/sync-embeddings", {
+export async function syncMissingEmbeddings(): Promise<SyncEmbeddingsResponse> {
+  const res = await requestJson<SyncEmbeddingsResponse>("/api/system/sync-embeddings", {
     method: "POST",
   });
+  notifyWorkspaceChanged("embeddings-synced");
+  return res;
 }
 
 export function fetchDimensions(): Promise<DimensionItem[]> {
   return requestJson<DimensionItem[]>("/api/dimensions");
 }
 
-export function createDimension(payload: {
+export async function createDimension(payload: {
   name: string;
   color: string;
   description?: string | null;
 }): Promise<DimensionItem> {
-  return requestJson<DimensionItem>("/api/dimensions", {
+  const created = await requestJson<DimensionItem>("/api/dimensions", {
     method: "POST",
     body: JSON.stringify(payload),
   });
+  notifyWorkspaceChanged("dimension-created");
+  return created;
 }
 
-export function updateDimension(
+export async function updateDimension(
   dimensionId: number,
   payload: {
     name?: string;
@@ -155,38 +170,46 @@ export function updateDimension(
     sort_order?: number;
   }
 ): Promise<DimensionItem> {
-  return requestJson<DimensionItem>(`/api/dimensions/${dimensionId}`, {
+  const updated = await requestJson<DimensionItem>(`/api/dimensions/${dimensionId}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
   });
+  notifyWorkspaceChanged("dimension-updated");
+  return updated;
 }
 
-export function deleteDimension(dimensionId: number): Promise<void> {
-  return requestJson<void>(`/api/dimensions/${dimensionId}`, {
+export async function deleteDimension(dimensionId: number): Promise<void> {
+  await requestJson<void>(`/api/dimensions/${dimensionId}`, {
     method: "DELETE",
   });
+  notifyWorkspaceChanged("dimension-deleted");
 }
 
 export function fetchConcepts(): Promise<ConceptItem[]> {
   return requestJson<ConceptItem[]>("/api/concepts");
 }
 
-export function createManualEdge(payload: CreateEdgePayload): Promise<GraphEdge> {
-  return requestJson<GraphEdge>("/api/edges", {
+export async function createManualEdge(payload: CreateEdgePayload): Promise<GraphEdge> {
+  const created = await requestJson<GraphEdge>("/api/edges", {
     method: "POST",
     body: JSON.stringify(payload),
   });
+  notifyWorkspaceChanged("edge-created");
+  return created;
 }
 
-export function updateEdge(edgeId: string, payload: UpdateEdgePayload): Promise<GraphEdge> {
-  return requestJson<GraphEdge>(`/api/edges/${edgeId}`, {
+export async function updateEdge(edgeId: string, payload: UpdateEdgePayload): Promise<GraphEdge> {
+  const updated = await requestJson<GraphEdge>(`/api/edges/${edgeId}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
   });
+  notifyWorkspaceChanged("edge-updated");
+  return updated;
 }
 
-export function deleteEdge(edgeId: string): Promise<void> {
-  return requestJson<void>(`/api/edges/${edgeId}`, {
+export async function deleteEdge(edgeId: string): Promise<void> {
+  await requestJson<void>(`/api/edges/${edgeId}`, {
     method: "DELETE",
   });
+  notifyWorkspaceChanged("edge-deleted");
 }

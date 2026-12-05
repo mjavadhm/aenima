@@ -14,6 +14,7 @@ import {
   wrapPersianLabel,
 } from "../lib/graphPhysics";
 import { toPersianDigits } from "../lib/jalali";
+import { buildGraphHref } from "../lib/router";
 import type {
   ConceptItem,
   DimensionItem,
@@ -23,6 +24,7 @@ import type {
   GraphNode,
   GraphViewMode,
 } from "../types";
+import { AppLink } from "./AppLink";
 import { GraphLensBar, countActiveLenses } from "./GraphLensBar";
 
 interface MindGraphProps {
@@ -46,7 +48,6 @@ interface MindGraphProps {
   selectedEdgeId: string | null;
   onSelectNode: (id: string | null) => void;
   onSelectEdge: (id: string | null) => void;
-  onStartWriting?: () => void;
 }
 
 const NOTES_DISCOVERY_MODES: Array<{ value: DiscoveryMode; label: string }> = [
@@ -87,7 +88,6 @@ export function MindGraph({
   selectedEdgeId,
   onSelectNode,
   onSelectEdge,
-  onStartWriting,
 }: MindGraphProps) {
   const [controlsOpen, setControlsOpen] = useState(false);
 
@@ -701,11 +701,16 @@ export function MindGraph({
     scheduleMotionLoop();
   };
 
+  const notesDiscoveryMode = discoveryMode === "whole" ? "whole" : "whole_on_axes";
+
   return (
     <section className="graph-stage" aria-label="بوم گراف ذهن">
       <div className="graph-floating-top">
         <div className="graph-top-row">
-          <div className="graph-brand-minimal">
+          <AppLink
+            to={buildGraphHref({ viewMode, notesDiscoveryMode })}
+            className="graph-brand-minimal graph-brand-link"
+          >
             <span className="graph-brand-name">Ænima</span>
             {totalArchiveNodes > 0 && (
               <span className="graph-brand-meta">
@@ -713,23 +718,23 @@ export function MindGraph({
                 {toPersianDigits(acceptedCount + suggestedCount)} خط
               </span>
             )}
-          </div>
+          </AppLink>
 
           <div className="view-switch-floating" role="group" aria-label="نمای گره‌های گراف">
-            <button
-              type="button"
+            <AppLink
+              to={buildGraphHref({ viewMode: "notes", notesDiscoveryMode })}
               className={`view-switch-btn ${viewMode === "notes" ? "is-active" : ""}`}
-              onClick={() => onChangeViewMode("notes")}
+              onNavigate={() => onChangeViewMode("notes")}
             >
               نوشته‌ها
-            </button>
-            <button
-              type="button"
+            </AppLink>
+            <AppLink
+              to={buildGraphHref({ viewMode: "chunks", notesDiscoveryMode })}
               className={`view-switch-btn ${viewMode === "chunks" ? "is-active" : ""}`}
-              onClick={() => onChangeViewMode("chunks")}
+              onNavigate={() => onChangeViewMode("chunks")}
             >
               تکه‌ها
-            </button>
+            </AppLink>
           </div>
         </div>
 
@@ -800,11 +805,9 @@ export function MindGraph({
                 اولین دل‌نوشته‌ات را بنویس. از دومین نوشته به بعد، سیستم شباهت‌های پنهان را نشان
                 می‌دهد.
               </p>
-              {onStartWriting && (
-                <button type="button" className="primary-btn" onClick={onStartWriting}>
-                  نوشتن اولین دل‌نوشته
-                </button>
-              )}
+              <AppLink to="/write" className="primary-btn">
+                نوشتن اولین دل‌نوشته
+              </AppLink>
             </>
           )}
         </div>

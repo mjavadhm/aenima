@@ -79,6 +79,14 @@ body,
   direction: ltr;
 }
 
+.desk-brand-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.65rem;
+  text-decoration: none;
+  color: inherit;
+}
+
 .wordmark-title {
   margin: 0;
   font-family: var(--font-display);
@@ -147,6 +155,8 @@ body,
   font-size: 0.88rem;
   font-weight: 500;
   color: var(--ash);
+  text-decoration: none;
+  text-align: center;
   cursor: pointer;
   transition: color 0.16s ease, border-color 0.16s ease;
 }
@@ -342,6 +352,10 @@ body,
 /* Primary & Secondary Buttons */
 .primary-btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
   font-family: var(--font-fa);
   font-size: 0.92rem;
   font-weight: 600;
@@ -350,6 +364,7 @@ body,
   border: 1px solid var(--bone);
   background-color: var(--bone);
   color: #000000;
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -364,6 +379,10 @@ body,
 
 .ghost-btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.32rem;
   font-family: var(--font-fa);
   font-size: 0.8rem;
   padding: 0.34rem 0.72rem;
@@ -371,7 +390,27 @@ body,
   border: 1px solid var(--ink-line);
   background-color: rgba(255, 255, 255, 0.03);
   color: var(--ash);
+  text-decoration: none;
   cursor: pointer;
+}
+
+.icon-ghost-btn {
+  padding: 0.34rem 0.5rem;
+}
+
+.icon-ghost-btn svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ghost-btn:hover {
+  color: var(--bone);
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
 .inline-error {
@@ -386,6 +425,26 @@ body,
   background-color: rgba(25, 255, 166, 0.07);
   font-size: 0.84rem;
   color: var(--sage);
+}
+
+.inline-ok-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.inline-ok-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+}
+
+.inline-ok-link {
+  color: var(--bone);
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
 /* Archive */
@@ -403,6 +462,8 @@ body,
 
 .filter-pill {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
   font-family: var(--font-fa);
   font-size: 0.79rem;
   padding: 0.32rem 0.72rem;
@@ -410,6 +471,7 @@ body,
   border: 1px solid var(--ink-line);
   background-color: var(--ink-ground);
   color: var(--ash);
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -435,24 +497,55 @@ body,
   overflow: hidden;
 }
 
-.note-row-btn {
-  width: 100%;
+.note-row-card {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+}
+
+.note-row-card.is-selected {
+  background-color: var(--neon-soft);
+  box-shadow: inset 0 0 0 1px var(--neon-line);
+}
+
+.note-row-link {
+  flex: 1;
+  min-width: 0;
   text-align: right;
-  appearance: none;
-  background: transparent;
-  border: none;
   padding: 0.85rem 0.9rem;
   color: var(--bone);
   font-family: var(--font-fa);
-  cursor: pointer;
+  text-decoration: none;
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
 }
 
-.note-row-btn.is-selected {
-  background-color: var(--neon-soft);
-  box-shadow: inset 0 0 0 1px var(--neon-line);
+.note-row-newtab {
+  width: 42px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-right: 1px solid var(--ink-line);
+  color: var(--ash);
+  text-decoration: none;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+.note-row-newtab:hover {
+  color: var(--neon);
+  background-color: rgba(255, 255, 255, 0.03);
+}
+
+.note-row-newtab svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .note-row-top {
@@ -595,6 +688,7 @@ body,
   font-size: 0.94rem;
   font-weight: 600;
   color: var(--neon);
+  text-decoration: none;
   cursor: pointer;
   text-align: right;
 }
@@ -634,6 +728,7 @@ body,
   color: var(--bone);
   font-family: var(--font-fa);
   font-size: 0.86rem;
+  text-decoration: none;
   cursor: pointer;
   text-align: right;
 }
@@ -692,6 +787,8 @@ body,
 
 .view-switch-btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
   border: none;
   border-radius: 999px;
   background: transparent;
@@ -700,6 +797,7 @@ body,
   font-size: 0.76rem;
   font-weight: 500;
   padding: 0.28rem 0.72rem;
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -712,6 +810,12 @@ body,
   display: inline-flex;
   align-items: baseline;
   gap: 0.5rem;
+}
+
+.graph-brand-link {
+  pointer-events: auto;
+  text-decoration: none;
+  color: inherit;
 }
 
 .graph-brand-name {
@@ -1093,6 +1197,8 @@ textarea:focus-visible {
 .header-btn-group {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 0.4rem;
   flex-shrink: 0;
 }
@@ -1531,6 +1637,7 @@ textarea:focus-visible {
     color: var(--ash);
     font-family: var(--font-fa);
     font-size: 0.74rem;
+    text-decoration: none;
     display: flex;
     flex-direction: column;
     align-items: center;

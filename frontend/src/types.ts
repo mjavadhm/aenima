@@ -145,6 +145,12 @@ export interface NoteDetailItem extends NoteItem {
   chunks: NoteChunkItem[];
 }
 
+export interface EdgeDetailItem {
+  edge: GraphEdge;
+  source_node: GraphNode;
+  target_node: GraphNode;
+}
+
 export interface CreateEdgePayload {
   source_id: string;
   target_id: string;
