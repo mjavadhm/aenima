@@ -1143,6 +1143,64 @@ body,
   color: var(--neon);
 }
 
+.graph-zoom {
+  display: flex;
+  direction: ltr;
+  background: var(--ink-well);
+  border: 1px solid var(--ink-line);
+  border-radius: 999px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.graph-zoom > button {
+  border: 0;
+  min-inline-size: 2.6rem;
+  min-block-size: 2.6rem;
+  background: transparent;
+  color: var(--bone);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.graph-zoom > button + button {
+  border-inline-start: 1px solid var(--ink-line);
+}
+
+.graph-zoom > button:hover,
+.graph-zoom > button:focus-visible {
+  background: var(--neon-soft);
+  color: var(--neon);
+}
+
+.graph-zoom > button:focus-visible {
+  outline: 1px solid var(--neon);
+  outline-offset: -2px;
+}
+
+@media (max-width: 520px) {
+  .hub-graph-stage .graph-brand-meta {
+    display: none;
+  }
+
+  .hub-graph-stage .view-switch-btn {
+    font-size: 0.72rem;
+    padding-inline: 0.55rem;
+    white-space: nowrap;
+  }
+
+  .hub-graph-stage .graph-floating-dock {
+    gap: 0.32rem;
+  }
+
+  .hub-graph-stage .dock-pill {
+    padding-inline: 0.58rem;
+    font-size: 0.73rem;
+  }
+}
+
 .dock-sep {
   color: var(--ash);
 }
