@@ -4,6 +4,8 @@ import { ConceptManagerPanel } from "./components/ConceptManagerPanel";
 import { DimensionManagerModal } from "./components/DimensionManagerModal";
 import { DimensionManagerPanel } from "./components/DimensionManagerPanel";
 import { InspectorPanel } from "./components/InspectorPanel";
+import { HubInspector } from "./components/HubInspector";
+import { ImportWizard } from "./components/ImportWizard";
 import { MindGraph } from "./components/MindGraph";
 import { NoteComposer } from "./components/NoteComposer";
 import { NoteListPanel } from "./components/NoteListPanel";
@@ -17,7 +19,6 @@ import {
   fetchHealth,
   fetchNoteDetail,
   fetchNotes,
-  syncMissingEmbeddings,
 } from "./lib/api";
 import { toPersianDigits } from "./lib/jalali";
 import {
@@ -61,6 +62,7 @@ function noteToGraphNode(note: NoteItem): GraphNode {
     impact: note.impact,
     is_exception: note.is_exception,
     has_embedding: note.has_embedding,
+    uses_legacy_discovery: note.uses_legacy_discovery,
     embedding_chunk_count: note.embedding_chunk_count,
     created_at: note.created_at,
   };
@@ -119,7 +121,9 @@ export function App() {
     edges: [],
     meta: { total_nodes: 0, embedded_nodes: 0, missing_embeddings: 0 },
   });
-  const [minSimilarity, setMinSimilarity] = useState(() => (viewMode === "chunks" ? 0.74 : 0.75));
+  const [minSimilarity, setMinSimilarity] = useState(() => (
+    viewMode === "hubs" ? 0.60 : viewMode === "chunks" ? 0.74 : 0.75
+  ));
   const discoveryMode: DiscoveryMode = viewMode === "chunks" ? "chunk_to_chunk" : notesDiscoveryMode;
   const [lensFilters, setLensFilters] = useState<Omit<GraphFilterState, "focusNodeId" | "focusDepth">>(
     () => lensFromGraphQuery(route.graphQuery)
@@ -127,6 +131,7 @@ export function App() {
 
   const [lastDeskTab, setLastDeskTab] = useState<DeskTab>("write");
   const [dimManagerOpen, setDimManagerOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const [standaloneNoteDetail, setStandaloneNoteDetail] = useState<NoteDetailItem | null>(null);
   const [standaloneEdgeDetail, setStandaloneEdgeDetail] = useState<EdgeDetailItem | null>(null);
@@ -135,14 +140,13 @@ export function App() {
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
 
   const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const prevViewModeRef = useRef<GraphViewMode>(viewMode);
   useEffect(() => {
     if (prevViewModeRef.current !== viewMode) {
       prevViewModeRef.current = viewMode;
-      setMinSimilarity(viewMode === "chunks" ? 0.74 : 0.75);
+      setMinSimilarity(viewMode === "hubs" ? 0.60 : viewMode === "chunks" ? 0.74 : 0.75);
     }
   }, [viewMode]);
 
@@ -288,16 +292,6 @@ export function App() {
     };
   }, [route.page, route.noteId, route.edgeId, workspaceRevision]);
 
-  const missingEmbeddings = graph.meta.missing_embeddings;
-
-  useEffect(() => {
-    if (missingEmbeddings === 0) return;
-    const timer = window.setInterval(() => {
-      void loadWorkspace();
-    }, 2500);
-    return () => window.clearInterval(timer);
-  }, [missingEmbeddings, loadWorkspace]);
-
   const nodeMap = useMemo(() => {
     const map = new Map<string, GraphNode>();
     for (const note of notes) {
@@ -321,7 +315,9 @@ export function App() {
   const visibleEdges = useMemo(
     () =>
       graph.edges.filter((edge) =>
-        viewMode === "chunks"
+        viewMode === "hubs"
+          ? true
+          : viewMode === "chunks"
           ? edge.discovery_mode === "chunk_to_chunk" && (edge.similarity ?? 0) >= minSimilarity
           : edge.status === "accepted" ||
             ((edge.discovery_mode ?? "whole") === discoveryMode &&
@@ -482,7 +478,7 @@ export function App() {
         );
         return;
       }
-      if (route.page === "graph") {
+      if (route.page === "graph" || id.startsWith("concept:")) {
         navigateTo(
           buildGraphHref({ ...route.graphQuery, inspectNodeId: id, inspectEdgeId: null })
         );
@@ -501,7 +497,7 @@ export function App() {
         );
         return;
       }
-      if (route.page === "graph") {
+      if (route.page === "graph" || viewMode === "hubs") {
         navigateTo(
           buildGraphHref({ ...route.graphQuery, inspectNodeId: null, inspectEdgeId: id })
         );
@@ -509,7 +505,7 @@ export function App() {
         navigateTo(buildEdgeHref(id));
       }
     },
-    [route.page, route.graphQuery]
+    [route.page, route.graphQuery, viewMode]
   );
 
   const handleCloseInspector = useCallback(() => {
@@ -620,23 +616,10 @@ export function App() {
     return matchedNote?.title || matchedNote?.content.slice(0, 36) || null;
   }, [effectiveFilters.focusNodeId, graph.nodes, notes]);
 
-  const handleSyncEmbeddings = async () => {
-    if (syncing) return;
-    setSyncing(true);
-    try {
-      await syncMissingEmbeddings();
-      await loadWorkspace();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "همگام‌سازی بردارها ناموفق بود.");
-    } finally {
-      setSyncing(false);
-    }
-  };
-
   const isConnected = health?.status === "ok" && health.database === "connected";
   const isStandaloneDetailPage = route.page === "note" || route.page === "edge";
   const isInspecting = Boolean(selectedNode || selectedEdge) || isStandaloneDetailPage;
-  const hasSystemNotice = Boolean(error) || (!loading && !isConnected) || missingEmbeddings > 0;
+  const hasSystemNotice = Boolean(error) || (!loading && !isConnected);
 
   const currentDeskTab: DeskTab =
     route.page === "write" ||
@@ -662,6 +645,22 @@ export function App() {
   });
 
   const renderInspector = () => {
+    if (route.page === "graph" && viewMode === "hubs") {
+      return (
+        <HubInspector
+          key={selectedEdge?.id ?? selectedNode?.id}
+          node={selectedNode}
+          edge={selectedEdge}
+          nodes={nodeMap}
+          edges={visibleEdges}
+          sensitivity={minSimilarity}
+          onSelectEdge={handleSelectEdge}
+          onSelectNode={handleSelectNode}
+          onRefresh={loadWorkspace}
+          onClose={handleCloseInspector}
+        />
+      );
+    }
     if (isStandaloneDetailPage && !selectedNode && !selectedEdge) {
       if (detailLoading || loading) {
         return (
@@ -705,7 +704,7 @@ export function App() {
         })
       : selectedNode
         ? buildGraphHref({
-            viewMode: selectedNode.chunk_id != null ? "chunks" : "notes",
+            viewMode: selectedNode.chunk_id != null ? "chunks" : "hubs",
             notesDiscoveryMode,
             inspectNodeId: selectedNode.id,
           })
@@ -751,32 +750,10 @@ export function App() {
     <div className="workspace-shell">
       {hasSystemNotice && (
         <div className="system-toast" role="status" aria-live="polite">
-          {error ? (
-            <>
-              <span className="system-toast-error">{error}</span>
-              <button type="button" className="ghost-btn" onClick={() => void loadWorkspace()}>
-                تلاش دوباره
-              </button>
-            </>
-          ) : !loading && !isConnected ? (
-            <>
-              <span className="system-toast-error">ارتباط با حافظه برقرار نیست</span>
-              <button type="button" className="ghost-btn" onClick={() => void loadWorkspace()}>
-                تلاش دوباره
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="sync-btn"
-              disabled={syncing}
-              onClick={() => void handleSyncEmbeddings()}
-            >
-              {syncing
-                ? "در حال ساخت بردار..."
-                : `تکمیل ${toPersianDigits(missingEmbeddings)} بردار معلق`}
-            </button>
-          )}
+          <span className="system-toast-error">{error || "ارتباط با حافظه برقرار نیست"}</span>
+          <button type="button" className="ghost-btn" onClick={() => void loadWorkspace()}>
+            تلاش دوباره
+          </button>
         </div>
       )}
 
@@ -830,12 +807,17 @@ export function App() {
           ) : (
             <div className="desk-body">
               {currentDeskTab === "write" ? (
-                <>
-                  <div className="page-title-row">
-                    <h2 className="page-heading">نگارش دل‌نوشته</h2>
-                  </div>
-                  <NoteComposer onCreated={handleNoteCreated} />
-                </>
+                importOpen ? (
+                  <ImportWizard concepts={concepts} onRefresh={loadWorkspace} onClose={() => setImportOpen(false)} />
+                ) : (
+                  <>
+                    <div className="page-title-row">
+                      <h2 className="page-heading">نگارش دل‌نوشته</h2>
+                      <button type="button" className="ghost-btn" onClick={() => setImportOpen(true)}>ایمپورت JSON</button>
+                    </div>
+                    <NoteComposer onCreated={handleNoteCreated} />
+                  </>
+                )
               ) : currentDeskTab === "archive" ? (
                 <>
                   <div className="page-title-row">

@@ -130,13 +130,6 @@ export function NoteComposer({ onCreated }: NoteComposerProps) {
         />
       </label>
 
-      {content.length > 5500 && (
-        <p className="field-hint">
-          متن کامل یکپارچه ذخیره می‌شود؛ برای کشف شباهت، بخش‌های طولانی روی آخرین سرخط تقسیم
-          می‌شوند.
-        </p>
-      )}
-
       <div className="composer-section">
         <span className="field-label">زمان واقعی وقوع</span>
         <div className="segmented-row" role="group" aria-label="انتخاب زمان وقوع">

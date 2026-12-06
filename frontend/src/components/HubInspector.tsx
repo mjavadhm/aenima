@@ -1,0 +1,195 @@
+import { useEffect, useRef, useState } from "react";
+import { createThreadLink, fetchBundleSuggestions, fetchConceptSuggestions } from "../lib/api";
+import { toPersianDigits } from "../lib/jalali";
+import { buildNoteHref } from "../lib/router";
+import type { BundleSuggestion, GraphEdge, GraphNode, LineSpan } from "../types";
+import { AppLink } from "./AppLink";
+
+interface Props {
+  node: GraphNode | null;
+  edge: GraphEdge | null;
+  nodes: Map<string, GraphNode>;
+  edges: GraphEdge[];
+  sensitivity: number;
+  onSelectEdge: (id: string) => void;
+  onSelectNode: (id: string) => void;
+  onRefresh: () => Promise<void>;
+  onClose: () => void;
+}
+
+function lineLabel(spans: LineSpan[]): string {
+  return spans.map(([start, end]) =>
+    start === end ? toPersianDigits(start + 1) : `${toPersianDigits(start + 1)} تا ${toPersianDigits(end + 1)}`,
+  ).join("، ");
+}
+
+export function HubInspector({
+  node, edge, nodes, edges, sensitivity, onSelectEdge, onSelectNode, onRefresh, onClose,
+}: Props) {
+  const [results, setResults] = useState<BundleSuggestion[] | null>(null);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const witness = useRef<HTMLDivElement>(null);
+  const isHub = node?.type === "concept";
+  const evidenceNote = edge ? nodes.get(edge.source_id) : undefined;
+  const spans = edge?.evidence.spans ?? [];
+  const related = node ? edges.filter((link) =>
+    link.graph_source_id === node.id || link.graph_target_id === node.id
+  ) : [];
+  const suggestions = (results ?? []).filter((item) => item.similarity >= sensitivity);
+  const title = edge?.concept_name || node?.label || "پیوند نوشته و حس";
+
+  function showLine(index: number) {
+    const container = witness.current;
+    const line = container?.children.item(index);
+    if (container && line instanceof HTMLElement) {
+      container.scrollTop += line.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    }
+  }
+
+  useEffect(() => {
+    const first = edge?.evidence.spans?.[0]?.[0];
+    if (first !== undefined) showLine(first);
+  }, [edge]);
+
+  async function search() {
+    if (!node) return;
+    setWorking(true);
+    setError("");
+    setStatus("");
+    try {
+      setResults(await (node.concept_id ? fetchConceptSuggestions(node.concept_id) : fetchBundleSuggestions(node.id)));
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function attach(suggestion: BundleSuggestion) {
+    if (!node?.concept_id) return;
+    setWorking(true);
+    setError("");
+    setStatus("");
+    try {
+      await createThreadLink(suggestion.note_id, {
+        content_revision: suggestion.content_revision,
+        bundle_id: suggestion.bundle_id,
+        concept: { concept_id: node.concept_id },
+        replace_evidence: false,
+      });
+      setResults((previous) => previous?.filter((item) => item.note_id !== suggestion.note_id) ?? []);
+      setStatus("نوشته به این حس وصل شد.");
+      void onRefresh();
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return (
+    <div className="inspector hub-inspector">
+      <header className="inspector-header">
+        <div>
+          <h3 className="inspector-title">{title}</h3>
+          {edge && <p className="inspector-subtitle">شاهد این ارتباط</p>}
+        </div>
+        <button type="button" className="ghost-btn" onClick={onClose}>بستن</button>
+      </header>
+      {edge && (
+        <>
+          {evidenceNote && (
+            <AppLink className="ghost-btn" to={buildNoteHref(evidenceNote.id)}>
+              باز کردن نوشته {evidenceNote.title || evidenceNote.label}
+            </AppLink>
+          )}
+          {edge.evidence.needs_review && <p className="inspector-hint">متن نوشته عوض شده و شاهد نیاز به بازبینی داره.</p>}
+          {!edge.evidence.needs_review && spans.length === 0 && <p className="inspector-hint">برای این ارتباط خطی انتخاب نشده.</p>}
+          {evidenceNote && spans.length > 0 && (
+            <>
+              {spans.length > 1 && (
+                <div className="bundle-link-row">
+                  {spans.map((span) => (
+                    <button type="button" className="ghost-btn" key={span.join(":")} onClick={() => showLine(span[0])}>
+                      خط {lineLabel([span])}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="bundle-lines" role="region" aria-label="متن با خط‌های شاهد" ref={witness}>
+                {evidenceNote.content.split(/\r\n|\r|\n/).map((line, index) => {
+                  const marked = spans.some(([start, end]) => index >= start && index <= end);
+                  return (
+                    <div key={index} className={`bundle-line hub-witness-line${marked ? " is-highlighted" : ""}`}>
+                      <span className="bundle-line-number">{toPersianDigits(index + 1)}</span>
+                      <span className="bundle-line-text">{line || "\u00a0"}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </>
+      )}
+      {!edge && node && (
+        <>
+          {isHub && node.content && <p className="full-note-body">{node.content}</p>}
+          {!isHub && <AppLink className="ghost-btn" to={buildNoteHref(node.id)}>باز کردن نوشته و بسته‌ها</AppLink>}
+          <section className="hub-inspector-section">
+            <h4>{isHub ? "نوشته‌های متصل" : "حس‌های متصل"}</h4>
+            {related.length === 0 && <p className="inspector-hint">هنوز اتصالی ثبت نشده.</p>}
+            {related.map((link) => {
+              const label = isHub ? nodes.get(link.source_id)?.label : link.concept_name;
+              return (
+                <div className="bundle-link-row" key={link.id}>
+                  <button type="button" className="ghost-btn" onClick={() => onSelectEdge(link.id)}>
+                    {label || "اتصال"}{link.evidence.needs_review ? " · نیاز به بازبینی" : ""}
+                  </button>
+                  {!isHub && link.graph_target_id && (
+                    <button
+                      type="button" className="ghost-btn"
+                      onClick={() => onSelectNode(link.graph_target_id!)}
+                    >باز کردن حس</button>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+          <section className="hub-inspector-section">
+            <button type="button" className="primary-btn" disabled={working} onClick={() => void search()}>
+              {working ? "در حال بررسی…" : "جست‌وجو در نوشته‌های دیگر"}
+            </button>
+            {error && <p className="inline-error" role="alert">{error}</p>}
+            {status && <p className="inspector-hint" role="status">{status}</p>}
+            {results && suggestions.length === 0 && (
+              <p className="inspector-hint" role="status">با این حساسیت پیشنهادی پیدا نشد.</p>
+            )}
+            {suggestions.map((item) => (
+              <article className="hub-suggestion" key={`${item.bundle_id}:${item.source_bundle_id}`}>
+                <div className="page-title-row">
+                  <AppLink className="ghost-btn" to={buildNoteHref(item.note_id)}>{item.title || "نوشتهٔ بدون عنوان"}</AppLink>
+                  <span className="inspector-hint">{toPersianDigits(Math.round(item.similarity * 100))}٪</span>
+                </div>
+                {item.source_excerpt && (
+                  <>
+                    <p className="inspector-hint">از این نوشته، خط {lineLabel(item.source_spans)}</p>
+                    <p className="full-note-body">{item.source_excerpt}</p>
+                  </>
+                )}
+                <p className="inspector-hint">از نوشتهٔ پیشنهادی، خط {lineLabel(item.spans)}</p>
+                <p className="full-note-body">{item.excerpt}</p>
+                {isHub && (
+                  <button type="button" className="ghost-btn" disabled={working} onClick={() => void attach(item)}>
+                    اتصال به این حس
+                  </button>
+                )}
+              </article>
+            ))}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

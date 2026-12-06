@@ -657,6 +657,248 @@ body,
   max-width: 65ch;
 }
 
+.bundle-panel,
+.bundle-workbench,
+.bundle-fields,
+.bundle-saved {
+  display: grid;
+  justify-items: start;
+  gap: 0.65rem;
+  min-width: 0;
+  width: 100%;
+}
+
+.bundle-workbench {
+  border-block-start: 1px solid var(--ink-line);
+  padding-block-start: 0.75rem;
+}
+
+.bundle-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.bundle-fields > legend,
+.bundle-saved > h4 {
+  margin: 0;
+  font-size: 0.88rem;
+  padding: 0;
+  color: var(--bone);
+}
+
+.bundle-lines {
+  width: 100%;
+  max-block-size: 27rem;
+  overflow: auto;
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+  background: var(--ink-well);
+}
+
+.bundle-line {
+  display: grid;
+  grid-template-columns: auto 2ch minmax(0, 1fr);
+  align-items: baseline;
+  padding: 0.28rem 0.55rem;
+  column-gap: 0.55rem;
+  font-size: 0.88rem;
+  cursor: pointer;
+  border-inline-start: 2px solid transparent;
+}
+
+.bundle-line + .bundle-line {
+  border-block-start: 1px solid var(--ink-line);
+}
+
+.bundle-line:hover,
+.bundle-line:has(input:checked) {
+  background: var(--neon-soft);
+}
+
+.bundle-line.is-highlighted {
+  border-inline-start-color: var(--neon);
+  background: var(--neon-soft);
+}
+
+.bundle-line:focus-within {
+  outline: 1px solid var(--neon);
+  outline-offset: -2px;
+}
+
+.bundle-line input,
+.bundle-replace input {
+  accent-color: var(--neon);
+  margin: 0;
+}
+
+.bundle-line-number {
+  color: var(--ash);
+  font-size: 0.76rem;
+}
+
+.bundle-line-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bundle-fields > .field-block {
+  width: min(100%, 28rem);
+}
+
+.bundle-saved .ghost-btn[aria-pressed="true"] {
+  border-color: var(--neon-line);
+  color: var(--neon);
+}
+
+.bundle-link-row,
+.bundle-replace {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.bundle-match {
+  display: grid;
+  justify-items: start;
+  text-align: start;
+  white-space: normal;
+}
+
+.import-wizard,
+.import-step,
+.import-thread {
+  display: grid;
+  min-width: 0;
+  gap: 0.8rem;
+}
+
+.import-json {
+  font-family: ui-monospace, monospace;
+  text-align: left;
+}
+
+.import-prompt,
+.import-note,
+.import-thread {
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+  background: var(--ink-well);
+}
+
+.import-prompt > summary {
+  cursor: pointer;
+  font-size: 0.87rem;
+}
+
+.import-prompt[open] > :not(summary) {
+  margin-block-start: 0.55rem;
+}
+
+.import-file {
+  max-inline-size: 100%;
+  font: inherit;
+  font-size: 0.82rem;
+  color: var(--ash);
+}
+
+.import-position {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.87rem;
+  color: var(--neon);
+}
+
+.import-position progress {
+  inline-size: 100%;
+  block-size: 0.45rem;
+  accent-color: var(--neon);
+}
+
+.import-note > h3,
+.import-step > h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.import-note .full-note-body {
+  margin-block: 0.5rem;
+  max-block-size: 16rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.import-thread {
+  margin: 0;
+}
+
+.import-thread > legend {
+  padding-inline: 0.35rem;
+  font-size: 0.87rem;
+  overflow-wrap: anywhere;
+}
+
+.import-evidence > summary {
+  color: var(--neon);
+  font-size: 0.83rem;
+  cursor: pointer;
+}
+
+.import-evidence > p {
+  padding-inline-start: 0.55rem;
+  border-inline-start: 2px solid var(--neon-line);
+  overflow-wrap: anywhere;
+}
+
+.import-step > .ghost-btn,
+.import-step > .primary-btn {
+  justify-self: start;
+}
+
+.graph-hub-picker.select-input {
+  align-self: flex-end;
+  inline-size: min(16rem, 75vw);
+  min-block-size: 2rem;
+  font-size: 0.78rem;
+  background-color: var(--ink-well);
+  pointer-events: auto;
+}
+
+.hub-inspector-section,
+.hub-suggestion {
+  display: grid;
+  justify-items: start;
+  gap: 0.65rem;
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+
+.hub-inspector-section > h4 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.hub-suggestion {
+  border: 1px solid var(--ink-line);
+  padding: 0.65rem;
+  border-radius: 8px;
+}
+
+.hub-suggestion > p {
+  overflow-wrap: anywhere;
+}
+
+.hub-witness-line {
+  grid-template-columns: 2ch minmax(0, 1fr);
+  cursor: default;
+}
+
+.hub-witness-line:hover:not(.is-highlighted) {
+  background: transparent;
+}
+
 .pair-stack {
   display: flex;
   flex-direction: column;

@@ -25,10 +25,8 @@ def _make_node(content: str = "متن آزمایشی", title: str | None = "تی
     )
 
 
-def test_patch_note_metadata_only_does_not_reembed(monkeypatch) -> None:
+def test_patch_note_metadata_only_does_not_reembed() -> None:
     node = _make_node(content="متن ثابت", title="قبلی")
-    queued: list[object] = []
-    monkeypatch.setattr("app.routers.notes.process_node_embedding", lambda nid: queued.append(nid))
 
     mock_db = MagicMock()
     mock_db.get.return_value = node
@@ -46,16 +44,13 @@ def test_patch_note_metadata_only_does_not_reembed(monkeypatch) -> None:
         assert body["title"] == "عنوان تازه"
         assert body["is_exception"] is True
         assert body["has_embedding"] is True
-        assert queued == []
         mock_db.execute.assert_called_once()  # only reads kind counts, no delete queries!
     finally:
         app.dependency_overrides.clear()
 
 
-def test_patch_note_content_invalidates_embeddings_and_queues_reembed(monkeypatch) -> None:
+def test_patch_note_content_keeps_historical_evidence() -> None:
     node = _make_node(content="متن قدیمی")
-    queued: list[object] = []
-    monkeypatch.setattr("app.routers.notes.process_node_embedding", lambda nid: queued.append(nid))
 
     mock_db = MagicMock()
     mock_db.get.return_value = node
@@ -71,13 +66,8 @@ def test_patch_note_content_invalidates_embeddings_and_queues_reembed(monkeypatc
         body = resp.json()
         assert body["content"] == "متن جدید و تغییریافته"
         assert body["has_embedding"] is False
-        assert queued == [node.id]
-        # Two deletes executed: NodeEmbedding for active model + suggested AI edges only.
-        assert mock_db.execute.call_count == 2
-        delete_sql = " ".join(str(c.args[0]) for c in mock_db.execute.call_args_list)
-        assert "node_embeddings" in delete_sql
-        assert "edges" in delete_sql
-        assert "edges.status" in delete_sql
+        mock_db.execute.assert_called_once()
+        assert str(mock_db.execute.call_args.args[0]).startswith("SELECT")
     finally:
         app.dependency_overrides.clear()
 

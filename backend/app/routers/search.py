@@ -9,12 +9,13 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.base import get_db
-from app.db.models import Concept, Dimension, Edge, Node, NodeEmbedding
+from app.db.models import Concept, Dimension, Edge, Node, NoteThreadLink
 from app.routers.notes import get_embedding_kind_counts
 from app.schemas import SearchMode, SearchResponse
+from app.services.bundle_discovery import search_core_bundles
 from app.services.embeddings import EmbeddingError, GeminiEmbeddingClient
 from app.services.graph_filters import _as_utc
-from app.services.search_service import compute_semantic_scores, rank_search_results
+from app.services.search_service import rank_search_results
 
 router = APIRouter(prefix="/api/search", tags=["search"])
 
@@ -93,6 +94,18 @@ def search_notes(
             matching_taxonomy_node_ids.add(edge.source_id)
             matching_taxonomy_node_ids.add(edge.target_id)
 
+    for link in db.scalars(select(NoteThreadLink)).all():
+        concept = concepts.get(link.concept_id)
+        if concept is None:
+            continue
+        if concept.name not in concept_names_by_node[link.note_id]:
+            concept_names_by_node[link.note_id].append(concept.name)
+        dimension = dimensions.get(concept.dimension_id)
+        if dimension and dimension.name not in dimension_names_by_node[link.note_id]:
+            dimension_names_by_node[link.note_id].append(dimension.name)
+        if (not req_concepts or concept.id in req_concepts) and (not req_dims or concept.dimension_id in req_dims):
+            matching_taxonomy_node_ids.add(link.note_id)
+
     if req_dims or req_concepts:
         candidate_notes = [n for n in candidate_notes if n.id in matching_taxonomy_node_ids]
 
@@ -132,17 +145,7 @@ def search_notes(
         try:
             embed_client = GeminiEmbeddingClient(settings)
             query_vector = embed_client.embed_text(clean_query)
-            emb_rows = db.scalars(
-                select(NodeEmbedding).where(
-                    NodeEmbedding.model == settings.gemini_embedding_model,
-                    NodeEmbedding.node_id.in_(allowed_ids),
-                )
-            ).all()
-            semantic_scores, matched_chunks = compute_semantic_scores(
-                query_vector,
-                emb_rows,
-                allowed_ids,
-            )
+            semantic_scores, matched_chunks = search_core_bundles(db, query_vector, allowed_ids)
             semantic_used = True
         except EmbeddingError as exc:
             if mode == "semantic":

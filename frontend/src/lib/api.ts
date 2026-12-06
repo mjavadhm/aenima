@@ -1,13 +1,19 @@
 import type {
+  BundleSuggestion,
+  BundleProposals,
   ConceptDetailItem,
+  ConceptMatch,
   ConceptItem,
   ConceptMergePayload,
   ConceptMergeResponse,
   ConceptSplitPayload,
   ConceptSplitResponse,
+  ConceptText,
   ConceptUpdatePayload,
+  CreateBundlePayload,
   CreateEdgePayload,
   CreateNotePayload,
+  CreateThreadLinkPayload,
   DimensionItem,
   DiscoveryMode,
   EdgeDetailItem,
@@ -16,11 +22,15 @@ import type {
   GraphResponse,
   GraphViewMode,
   HealthResponse,
+  ImportCommit,
+  ImportNote,
+  ImportPreview,
+  ImportResult,
+  NoteBundles,
   NoteDetailItem,
   NoteItem,
   SearchMode,
   SearchResponse,
-  SyncEmbeddingsResponse,
   TimelineGranularity,
   TimelineResponse,
   UpdateEdgePayload,
@@ -40,9 +50,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let message = `درخواست با کد ${response.status} ناموفق بود.`;
     try {
-      const body = (await response.json()) as { detail?: string };
-      if (body.detail) {
+      const body = (await response.json()) as { detail?: string | { msg: string }[] };
+      if (typeof body.detail === "string" && body.detail) {
         message = body.detail;
+      } else if (Array.isArray(body.detail) && body.detail[0]?.msg) {
+        message = body.detail[0].msg;
       }
     } catch {
       // Fall back to status-based error text.
@@ -72,6 +84,67 @@ export function fetchNotes(isExceptionOnly = false): Promise<NoteItem[]> {
 
 export function fetchNoteDetail(noteId: string): Promise<NoteDetailItem> {
   return requestJson<NoteDetailItem>(`/api/notes/${noteId}`);
+}
+
+export function fetchNoteBundles(noteId: string): Promise<NoteBundles> {
+  return requestJson<NoteBundles>(`/api/notes/${noteId}/bundles`);
+}
+
+export function requestBundleProposals(noteId: string, revision: number): Promise<BundleProposals> {
+  return requestJson(`/api/notes/${noteId}/bundle-proposals`, {
+    method: "POST",
+    body: JSON.stringify({ content_revision: revision }),
+  });
+}
+
+export function fetchBundleSuggestions(noteId: string): Promise<BundleSuggestion[]> {
+  return requestJson(`/api/notes/${noteId}/bundle-suggestions`);
+}
+
+export function fetchConceptSuggestions(conceptId: string): Promise<BundleSuggestion[]> {
+  return requestJson(`/api/hubs/${conceptId}/suggestions`);
+}
+
+export function fetchImportPrompt(body: string): Promise<{ prompt: string }> {
+  return requestJson("/api/import/prompt", { method: "POST", body: JSON.stringify({ body }) });
+}
+
+export function previewImportedNote(note: ImportNote): Promise<ImportPreview> {
+  return requestJson("/api/import/note/preview", { method: "POST", body: JSON.stringify(note) });
+}
+
+export async function commitImportedNote(payload: ImportCommit): Promise<ImportResult> {
+  const result = await requestJson<ImportResult>("/api/import/note/commit", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  notifyWorkspaceChanged("note-imported");
+  return result;
+}
+
+export function findConceptMatches(concept: ConceptText): Promise<ConceptMatch[]> {
+  return requestJson<ConceptMatch[]>("/api/hubs/matches", {
+    method: "POST",
+    body: JSON.stringify(concept),
+  });
+}
+
+export function createNoteBundle(noteId: string, payload: CreateBundlePayload): Promise<NoteBundles> {
+  return requestJson<NoteBundles>(`/api/notes/${noteId}/bundles`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createThreadLink(noteId: string, payload: CreateThreadLinkPayload): Promise<NoteBundles> {
+  return requestJson<NoteBundles>(`/api/notes/${noteId}/thread-links`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteThreadLink(noteId: string, conceptId: string): Promise<NoteBundles> {
+  return requestJson<NoteBundles>(`/api/notes/${noteId}/thread-links/${conceptId}`, { method: "DELETE" });
 }
 
 export function fetchEdgeDetail(edgeId: string): Promise<EdgeDetailItem> {
@@ -144,14 +217,6 @@ export function fetchGraph(
     params.set("depth", String(filters.focusDepth ?? 1));
   }
   return requestJson<GraphResponse>(`/api/graph?${params.toString()}`);
-}
-
-export async function syncMissingEmbeddings(): Promise<SyncEmbeddingsResponse> {
-  const res = await requestJson<SyncEmbeddingsResponse>("/api/system/sync-embeddings", {
-    method: "POST",
-  });
-  notifyWorkspaceChanged("embeddings-synced");
-  return res;
 }
 
 export function fetchDimensions(): Promise<DimensionItem[]> {

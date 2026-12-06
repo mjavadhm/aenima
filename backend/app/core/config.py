@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     gemini_embedding_max_tokens: int = 7800
     gemini_chunking_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: float = 25.0
+    llm_provider: str = ""
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = ""
+    llm_timeout_seconds: float = 45.0
     similarity_base_floor: float = 0.55
     similarity_top_k: int = 15
     axis_dedup_threshold: float = 0.78
@@ -39,6 +44,14 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def bundle_proposals_enabled(self) -> bool:
+        return (
+            self.llm_provider == "openai_compatible"
+            and bool(self.llm_base_url.strip())
+            and bool(self.llm_model.strip())
+        )
 
 
 @lru_cache

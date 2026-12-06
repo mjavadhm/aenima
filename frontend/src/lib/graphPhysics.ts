@@ -14,6 +14,7 @@ export interface SimNode {
   id: string;
   label: string;
   isException: boolean;
+  isConcept: boolean;
   impact: number | null;
   degree: number;
   hue: string;
@@ -178,6 +179,7 @@ export function buildSimNodes(
       id: node.id,
       label: node.label,
       isException: node.is_exception,
+      isConcept: node.type === "concept",
       impact: node.impact,
       degree,
       hue: nodeHues.get(node.id) ?? CONSTELLATION_PALETTE[0],
@@ -186,7 +188,7 @@ export function buildSimNodes(
       vx: prev ? prev.vx : 0,
       vy: prev ? prev.vy : 0,
       phase: prev ? prev.phase : hashPhase(node.id),
-      radius: computeNodeRadius(node.impact, degree),
+      radius: computeNodeRadius(node.impact, degree) + (node.type === "concept" ? 2 : 0),
     };
   });
 }

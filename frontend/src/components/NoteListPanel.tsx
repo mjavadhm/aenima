@@ -63,7 +63,6 @@ export function NoteListPanel({
                     </span>
                     <div className="note-row-badges">
                       {note.is_exception && <span className="tag-exception">استثنا</span>}
-                      {!note.has_embedding && <span className="tag-pending">در انتظار بردار</span>}
                     </div>
                   </div>
                   {note.title && <p className="note-row-excerpt">{getExcerpt(note)}</p>}

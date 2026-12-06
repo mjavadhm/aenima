@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from datetime import datetime
-import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -21,17 +20,14 @@ from app.schemas import (
     GraphViewMode,
     SyncEmbeddingsOut,
 )
-from app.services.discovery import discover_all_modes
 from app.services.edge_presenter import (
     build_text_label,
     serialize_chunk_graph_node,
     serialize_edges,
     serialize_note_graph_node,
 )
-from app.services.embeddings import embed_and_store_node
 from app.services.graph_filters import apply_graph_filters
-
-logger = logging.getLogger(__name__)
+from app.services.hub_graph import build_hub_graph
 
 router = APIRouter(tags=["graph"])
 
@@ -68,7 +64,14 @@ def get_graph(
     depth: int = Query(default=1, ge=1, le=2),
     db: Session = Depends(get_db),
 ) -> GraphResponse:
-    """Return graph nodes (full notes or extracted chunks) and filtered edges."""
+    """Return the hub graph or one of the historical graph views."""
+    if view_mode == "hubs":
+        return build_hub_graph(
+            db, concept_ids=set(concept_ids or []), dimension_ids=set(dimension_ids or []),
+            filter_logic=filter_logic, from_occurred=from_occurred, to_occurred=to_occurred,
+            exception_only=exception_only, hide_isolated=hide_isolated,
+            focus_node_id=focus_node_id, depth=depth,
+        )
     settings = get_settings()
     all_notes = db.scalars(
         select(Node).order_by(Node.occurred_at.desc(), Node.created_at.desc())
@@ -190,7 +193,7 @@ def get_graph(
         meta=GraphMetaOut(
             total_nodes=total_notes,
             embedded_nodes=embedded_notes,
-            missing_embeddings=total_notes - embedded_notes,
+            missing_embeddings=0,
             filtered_nodes=len(graph_nodes),
             filtered_edges=len(serialized_edges),
         ),
@@ -198,31 +201,6 @@ def get_graph(
 
 
 @router.post("/api/system/sync-embeddings", response_model=SyncEmbeddingsOut)
-def sync_missing_embeddings(db: Session = Depends(get_db)) -> SyncEmbeddingsOut:
-    """Backfill whole + LLM-chunk embeddings and discovery edges for notes missing either kind."""
-    settings = get_settings()
-    kind_counts = get_embedding_kind_counts(db, settings.gemini_embedding_model)
-    all_nodes = db.scalars(select(Node).order_by(Node.created_at.asc())).all()
-    missing_nodes = [
-        node
-        for node in all_nodes
-        if kind_counts.get(node.id, (0, 0))[0] == 0 or kind_counts.get(node.id, (0, 0))[1] == 0
-    ]
-
-    succeeded = 0
-    failed = 0
-    for node in missing_nodes:
-        try:
-            embed_and_store_node(db, node, settings)
-            discover_all_modes(db, node.id, settings)
-            succeeded += 1
-        except Exception:
-            db.rollback()
-            failed += 1
-            logger.exception("Failed embedding sync for node %s", node.id)
-
-    return SyncEmbeddingsOut(
-        processed=len(missing_nodes),
-        succeeded=succeeded,
-        failed=failed,
-    )
+def sync_missing_embeddings() -> SyncEmbeddingsOut:
+    """Keep the former chunk backfill endpoint compatible with older clients."""
+    return SyncEmbeddingsOut(processed=0, succeeded=0, failed=0)

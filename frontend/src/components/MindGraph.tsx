@@ -117,7 +117,9 @@ export function MindGraph({
   const visibleEdges = useMemo(
     () =>
       edges.filter((edge) =>
-        viewMode === "chunks"
+        viewMode === "hubs"
+          ? true
+          : viewMode === "chunks"
           ? edge.discovery_mode === "chunk_to_chunk" && (edge.similarity ?? 0) >= minSimilarity
           : edge.status === "accepted" ||
             ((edge.discovery_mode ?? "whole") === discoveryMode &&
@@ -134,7 +136,9 @@ export function MindGraph({
   const activeLensCount = countActiveLenses(filters, viewMode);
   const hasActiveLenses = activeLensCount > 0 || Boolean(filters.focusNodeId);
   const activeModeLabel =
-    viewMode === "chunks"
+    viewMode === "hubs"
+      ? "هاب حس‌ها"
+      : viewMode === "chunks"
       ? "چانک به چانک"
       : NOTES_DISCOVERY_MODES.find((item) => item.value === discoveryMode)?.label ?? "کل به محور";
 
@@ -195,6 +199,20 @@ export function MindGraph({
           litEdges.add(g.edge.id);
           litNodes.add(sKey);
           litNodes.add(tKey);
+        }
+      }
+      const adjacentHubs = new Set(
+        simNodes.filter((node) => node.isConcept && litNodes.has(node.id)).map((node) => node.id)
+      );
+      if (adjacentHubs.size > 0) {
+        for (const g of geoms) {
+          const source = edgeSourceKey(g.edge);
+          const target = edgeTargetKey(g.edge);
+          if (adjacentHubs.has(source) || adjacentHubs.has(target)) {
+            litEdges.add(g.edge.id);
+            litNodes.add(source);
+            litNodes.add(target);
+          }
         }
       }
     }
@@ -292,7 +310,15 @@ export function MindGraph({
       // Jewel body + crisp pinpoint core
       ctx.fillStyle = isSelected ? "#ffffff" : hue;
       ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
+      if (node.isConcept) {
+        ctx.moveTo(x, y - r * 1.35);
+        ctx.lineTo(x + r * 1.35, y);
+        ctx.lineTo(x, y + r * 1.35);
+        ctx.lineTo(x - r * 1.35, y);
+        ctx.closePath();
+      } else {
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+      }
       ctx.fill();
 
       ctx.fillStyle = "rgba(255, 255, 255, 0.82)";
@@ -714,7 +740,7 @@ export function MindGraph({
             <span className="graph-brand-name">Ænima</span>
             {totalArchiveNodes > 0 && (
               <span className="graph-brand-meta">
-                {toPersianDigits(nodes.length)} {viewMode === "chunks" ? "تکه" : "نوشته"} ·{" "}
+                {toPersianDigits(nodes.length)} {viewMode === "chunks" ? "تکه" : viewMode === "hubs" ? "گره" : "نوشته"} ·{" "}
                 {toPersianDigits(acceptedCount + suggestedCount)} خط
               </span>
             )}
@@ -722,21 +748,49 @@ export function MindGraph({
 
           <div className="view-switch-floating" role="group" aria-label="نمای گره‌های گراف">
             <AppLink
+              to={buildGraphHref({ viewMode: "hubs" })}
+              className={`view-switch-btn ${viewMode === "hubs" ? "is-active" : ""}`}
+              onNavigate={() => onChangeViewMode("hubs")}
+            >
+              هاب حس‌ها
+            </AppLink>
+            <AppLink
               to={buildGraphHref({ viewMode: "notes", notesDiscoveryMode })}
               className={`view-switch-btn ${viewMode === "notes" ? "is-active" : ""}`}
               onNavigate={() => onChangeViewMode("notes")}
             >
-              نوشته‌ها
+              گراف قدیمی
             </AppLink>
             <AppLink
               to={buildGraphHref({ viewMode: "chunks", notesDiscoveryMode })}
               className={`view-switch-btn ${viewMode === "chunks" ? "is-active" : ""}`}
               onNavigate={() => onChangeViewMode("chunks")}
             >
-              تکه‌ها
+              تکه‌های قدیمی
             </AppLink>
           </div>
         </div>
+
+        {viewMode === "hubs" && nodes.length > 0 && (
+          <select
+            className="graph-hub-picker select-input" aria-label="باز کردن گره"
+            value="" onChange={(event) => {
+              if (event.target.value) onSelectNode(event.target.value);
+            }}
+          >
+            <option value="">باز کردن حس یا نوشته</option>
+            <optgroup label="حس‌ها">
+              {nodes.filter((node) => node.type === "concept").map((node) =>
+                <option key={node.id} value={node.id}>{node.label}</option>
+              )}
+            </optgroup>
+            <optgroup label="نوشته‌ها">
+              {nodes.filter((node) => node.type !== "concept").map((node) =>
+                <option key={node.id} value={node.id}>{node.label}</option>
+              )}
+            </optgroup>
+          </select>
+        )}
 
         {filters.focusNodeId && (
           <div className="focus-pill-floating" role="region" aria-label="حالت تمرکز">
@@ -802,8 +856,9 @@ export function MindGraph({
             <>
               <p className="graph-empty-title">بوم آمادهٔ اولین گره است</p>
               <p className="graph-empty-copy">
-                اولین دل‌نوشته‌ات را بنویس. از دومین نوشته به بعد، سیستم شباهت‌های پنهان را نشان
-                می‌دهد.
+                {viewMode === "hubs"
+                  ? "یک نوشته ثبت کن، خط‌های مربوط رو بسته کن و بسته رو به یک حس وصل کن."
+                  : "این نما پیوندهای ذخیره‌شدهٔ گراف قدیمی رو نشون می‌ده."}
               </p>
               <AppLink to="/write" className="primary-btn">
                 نوشتن اولین دل‌نوشته
@@ -814,9 +869,9 @@ export function MindGraph({
       ) : (
         <div ref={wrapperRef} className="cy-wrapper">
           <canvas ref={canvasRef} className="cy-canvas" />
-          {nodes.length === 1 && (
+          {viewMode === "hubs" && acceptedCount === 0 && (
             <p className="single-node-caption">
-              اولین گره ثبت شد؛ با ثبت دومین دل‌نوشته، اولین پیوندها پدیدار می‌شوند.
+              برای ساخت اولین پیوند، یک نوشته رو باز کن و بسته‌ای از خط‌هاش رو به یک حس وصل کن.
             </p>
           )}
         </div>
@@ -858,7 +913,9 @@ export function MindGraph({
               <div>
                 <h3 className="controls-sheet-title">تنظیمات و لنزهای گراف</h3>
                 <p className="controls-sheet-meta">
-                  {viewMode === "chunks"
+                  {viewMode === "hubs"
+                    ? `${toPersianDigits(nodes.length)} گره · ${toPersianDigits(acceptedCount)} اتصال تأییدشده`
+                    : viewMode === "chunks"
                     ? `${toPersianDigits(nodes.length)} تکه · ${toPersianDigits(visibleEdges.length)} پیوند معنایی`
                     : `${toPersianDigits(nodes.length)} نوشته · ${toPersianDigits(acceptedCount)} خط معنادار · ${toPersianDigits(suggestedCount)} خط خام`}
                 </p>
@@ -876,10 +933,10 @@ export function MindGraph({
             </div>
 
             <div className="controls-sheet-body">
-              {viewMode === "notes" ? (
+              {viewMode === "hubs" ? null : viewMode === "notes" ? (
                 <div className="lens-group">
-                  <span className="lens-heading">حالت کشف پیوندها</span>
-                  <div className="mode-switch mode-switch-two" role="group" aria-label="روش کشف پیوندها">
+                  <span className="lens-heading">نمایش پیوندهای قدیمی</span>
+                  <div className="mode-switch mode-switch-two" role="group" aria-label="نوع پیوندهای قدیمی">
                     {NOTES_DISCOVERY_MODES.map((item) => (
                       <button
                         key={item.value}
@@ -894,9 +951,9 @@ export function MindGraph({
                 </div>
               ) : (
                 <div className="lens-group">
-                  <span className="lens-heading">حالت نمای تکه‌ها</span>
+                  <span className="lens-heading">تکه‌های قدیمی</span>
                   <p className="lens-muted-copy">
-                    هر تکه یک گره است و خطوط بر پایهٔ شباهت معنایی «چانک به چانک» کشیده می‌شوند.
+                    هر تکه یک گره است و خط‌ها پیشنهادهای ذخیره‌شدهٔ چانک به چانک‌اند.
                   </p>
                 </div>
               )}
@@ -915,7 +972,7 @@ export function MindGraph({
                   <input
                     id="similarity-slider"
                     type="range"
-                    min={0.72}
+                    min={viewMode === "hubs" ? 0.55 : 0.72}
                     max={0.92}
                     step={0.01}
                     value={minSimilarity}

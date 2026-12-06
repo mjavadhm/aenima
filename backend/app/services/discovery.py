@@ -1,6 +1,5 @@
 from collections import defaultdict
 from dataclasses import dataclass
-import logging
 from typing import Any
 from uuid import UUID
 
@@ -9,12 +8,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings, get_settings
-from app.db.base import SessionLocal
+from app.core.config import Settings
 from app.db.models import Edge, Node, NodeEmbedding
-from app.services.embeddings import embed_and_store_node
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -435,25 +430,3 @@ def discover_all_modes(db: Session, node_id: UUID, settings: Settings) -> int:
     axis_created = discover_axis_edges_for_node(db=db, node_id=node_id, settings=settings)
     chunk_created = discover_chunk_to_chunk_edges(db=db, node_id=node_id, settings=settings)
     return whole_created + axis_created + chunk_created
-
-
-def process_node_embedding(node_id: UUID) -> None:
-    """Background task entry point: embed whole + LLM chunks and run 3-mode discovery."""
-    settings = get_settings()
-    try:
-        with SessionLocal() as db:
-            node = db.get(Node, node_id)
-            if node is None:
-                logger.warning("Skipping embedding: node %s no longer exists.", node_id)
-                return
-            whole_count, llm_count = embed_and_store_node(db, node, settings)
-            created_edges = discover_all_modes(db, node.id, settings)
-            logger.info(
-                "Node %s embedded (whole=%d, llm_chunks=%d); created %d suggested edge(s).",
-                node_id,
-                whole_count,
-                llm_count,
-                created_edges,
-            )
-    except Exception:
-        logger.exception("Failed background embedding/discovery for node %s", node_id)

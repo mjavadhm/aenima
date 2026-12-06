@@ -1,7 +1,7 @@
 export type OccurredPrecision = "exact" | "day" | "month" | "year";
 export type EdgeOrigin = "ai_suggested" | "manual";
 export type EdgeStatus = "suggested" | "accepted" | "rejected";
-export type GraphViewMode = "notes" | "chunks";
+export type GraphViewMode = "notes" | "chunks" | "hubs";
 export type DiscoveryMode = "whole" | "whole_on_axes" | "chunk_to_chunk";
 export type GraphStatusFilter = "all" | "accepted" | "suggested";
 export type GraphFilterLogic = "or" | "and";
@@ -39,7 +39,115 @@ export interface NoteItem {
   created_at: string;
   updated_at: string;
   has_embedding: boolean;
+  uses_legacy_discovery?: boolean;
   embedding_chunk_count: number;
+}
+
+export type LineSpan = [number, number];
+export type BundleLayer = "core" | "surface";
+
+export interface NoteBundle {
+  id: number;
+  layer: BundleLayer;
+  spans: LineSpan[];
+  assembled_text: string;
+  is_current: boolean;
+  has_embedding: boolean;
+}
+
+export interface ThreadLink {
+  concept_id: string;
+  name: string;
+  bundle_id: number | null;
+  spans: LineSpan[];
+  needs_review: boolean;
+}
+
+export interface BundleSuggestion {
+  note_id: string;
+  title: string | null;
+  bundle_id: number;
+  content_revision: number;
+  spans: LineSpan[];
+  excerpt: string;
+  similarity: number;
+  source_bundle_id: number | null;
+  source_spans: LineSpan[];
+  source_excerpt: string | null;
+}
+
+export interface NoteBundles {
+  content: string;
+  content_revision: number;
+  bundles: NoteBundle[];
+  links: ThreadLink[];
+  proposals_available?: boolean;
+}
+
+export interface BundleDraft {
+  spans: LineSpan[];
+  layer: BundleLayer;
+}
+
+export interface BundleProposals {
+  content_revision: number;
+  bundles: BundleDraft[];
+}
+
+export interface ConceptText {
+  name: string;
+  description: string | null;
+}
+
+export interface ConceptMatch extends ConceptText {
+  id: string;
+  similarity: number;
+}
+
+export type ConceptChoice = { concept_id: string } | { new_concept: ConceptText };
+
+export interface CreateBundlePayload {
+  content_revision: number;
+  spans: LineSpan[];
+  layer: BundleLayer;
+  concept: ConceptChoice | null;
+  replace_evidence: boolean;
+  origin?: "manual" | "auto";
+}
+
+export interface CreateThreadLinkPayload {
+  content_revision: number;
+  bundle_id: number | null;
+  concept: ConceptChoice;
+  replace_evidence: boolean;
+}
+
+export interface ImportThread extends ConceptText {
+  bundle_index?: number | null;
+}
+
+export interface ImportNote {
+  title?: string | null;
+  date?: string | null;
+  body: string;
+  bundles?: { spans: LineSpan[]; layer: BundleLayer }[];
+  threads?: ImportThread[];
+}
+
+export interface ImportPreview {
+  duplicates: { id: string; title: string | null; occurred_at: string }[];
+  matches: ConceptMatch[][];
+}
+
+export interface ImportCommit {
+  note: ImportNote;
+  existing_note_id: string | null;
+  decisions: (ConceptChoice | null)[];
+}
+
+export interface ImportResult {
+  id: string;
+  created: boolean;
 }
 
 export interface CreateNotePayload {
@@ -83,6 +191,7 @@ export interface ConceptItem {
 export interface GraphNode {
   id: string;
   note_id?: string | null;
+  concept_id?: string | null;
   chunk_id?: number | null;
   start_line?: number | null;
   end_line?: number | null;
@@ -96,6 +205,7 @@ export interface GraphNode {
   impact: number | null;
   is_exception: boolean;
   has_embedding: boolean;
+  uses_legacy_discovery?: boolean;
   embedding_chunk_count: number;
   created_at: string;
 }
@@ -107,6 +217,8 @@ export interface EdgeChunkEvidence {
 }
 
 export interface EdgeEvidence {
+  spans?: LineSpan[];
+  needs_review?: boolean;
   axis_text?: string;
   axis_start_line?: number | null;
   axis_end_line?: number | null;
@@ -202,12 +314,6 @@ export interface HealthResponse {
   };
 }
 
-export interface SyncEmbeddingsResponse {
-  processed: number;
-  succeeded: number;
-  failed: number;
-}
-
 export type SearchMode = "lexical" | "semantic" | "hybrid";
 export type TimelineGranularity = "month" | "week";
 
@@ -216,6 +322,7 @@ export interface SearchMatchedChunk {
   chunk_index: number;
   start_line: number | null;
   end_line: number | null;
+  spans?: LineSpan[];
   text: string;
   similarity: number;
 }
