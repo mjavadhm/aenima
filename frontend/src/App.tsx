@@ -33,6 +33,7 @@ import {
   useAppRoute,
 } from "./lib/router";
 import { subscribeWorkspaceSync } from "./lib/tabSync";
+import { projectSharedGraph } from "./lib/sharedGraph";
 import type {
   ConceptItem,
   DimensionItem,
@@ -111,18 +112,19 @@ export function App() {
   const route = useAppRoute();
   const { viewMode, notesDiscoveryMode, focusNodeId, focusDepth, inspectNodeId, inspectEdgeId } =
     route.graphQuery;
+  const isConceptGraph = viewMode === "hubs" || viewMode === "shared";
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [dimensions, setDimensions] = useState<DimensionItem[]>([]);
   const [concepts, setConcepts] = useState<ConceptItem[]>([]);
-  const [graph, setGraph] = useState<GraphResponse>({
+  const [graphData, setGraph] = useState<GraphResponse>({
     nodes: [],
     edges: [],
     meta: { total_nodes: 0, embedded_nodes: 0, missing_embeddings: 0 },
   });
   const [minSimilarity, setMinSimilarity] = useState(() => (
-    viewMode === "hubs" ? 0.60 : viewMode === "chunks" ? 0.74 : 0.75
+    isConceptGraph ? 0.60 : viewMode === "chunks" ? 0.74 : 0.75
   ));
   const discoveryMode: DiscoveryMode = viewMode === "chunks" ? "chunk_to_chunk" : notesDiscoveryMode;
   const [lensFilters, setLensFilters] = useState<Omit<GraphFilterState, "focusNodeId" | "focusDepth">>(
@@ -146,9 +148,9 @@ export function App() {
   useEffect(() => {
     if (prevViewModeRef.current !== viewMode) {
       prevViewModeRef.current = viewMode;
-      setMinSimilarity(viewMode === "hubs" ? 0.60 : viewMode === "chunks" ? 0.74 : 0.75);
+      setMinSimilarity(isConceptGraph ? 0.60 : viewMode === "chunks" ? 0.74 : 0.75);
     }
-  }, [viewMode]);
+  }, [viewMode, isConceptGraph]);
 
   // Apply URL lens query params when arriving on a deep-linked Graph URL (e.g. from Timeline/Concepts)
   const hadUrlLensRef = useRef(hasUrlLensParams(route.graphQuery));
@@ -188,6 +190,10 @@ export function App() {
       focusDepth: route.page === "graph" ? focusDepth : 1,
     }),
     [lensFilters, route.page, focusNodeId, focusDepth]
+  );
+  const graph = useMemo(
+    () => viewMode === "shared" ? projectSharedGraph(graphData, effectiveFilters) : graphData,
+    [viewMode, graphData, effectiveFilters],
   );
 
   const loadWorkspace = useCallback(async () => {
@@ -315,7 +321,7 @@ export function App() {
   const visibleEdges = useMemo(
     () =>
       graph.edges.filter((edge) =>
-        viewMode === "hubs"
+        isConceptGraph
           ? true
           : viewMode === "chunks"
           ? edge.discovery_mode === "chunk_to_chunk" && (edge.similarity ?? 0) >= minSimilarity
@@ -323,7 +329,7 @@ export function App() {
             ((edge.discovery_mode ?? "whole") === discoveryMode &&
               (edge.similarity ?? 0) >= minSimilarity)
       ),
-    [graph.edges, viewMode, discoveryMode, minSimilarity]
+    [graph.edges, isConceptGraph, viewMode, discoveryMode, minSimilarity]
   );
 
   const selectedNodeId =
@@ -497,7 +503,7 @@ export function App() {
         );
         return;
       }
-      if (route.page === "graph" || viewMode === "hubs") {
+      if (route.page === "graph" || (isConceptGraph && graph.edges.some((edge) => edge.id === id))) {
         navigateTo(
           buildGraphHref({ ...route.graphQuery, inspectNodeId: null, inspectEdgeId: id })
         );
@@ -505,7 +511,7 @@ export function App() {
         navigateTo(buildEdgeHref(id));
       }
     },
-    [route.page, route.graphQuery, viewMode]
+    [route.page, route.graphQuery, isConceptGraph, graph.edges]
   );
 
   const handleCloseInspector = useCallback(() => {
@@ -645,7 +651,7 @@ export function App() {
   });
 
   const renderInspector = () => {
-    if (route.page === "graph" && viewMode === "hubs") {
+    if (route.page === "graph" && isConceptGraph) {
       return (
         <HubInspector
           key={selectedEdge?.id ?? selectedNode?.id}
@@ -653,6 +659,7 @@ export function App() {
           edge={selectedEdge}
           nodes={nodeMap}
           edges={visibleEdges}
+          sharedMode={viewMode === "shared"}
           sensitivity={minSimilarity}
           onSelectEdge={handleSelectEdge}
           onSelectNode={handleSelectNode}

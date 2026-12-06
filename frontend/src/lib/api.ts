@@ -183,9 +183,10 @@ export function fetchGraph(
   filters?: Partial<GraphFilterState>
 ): Promise<GraphResponse> {
   const isChunks = viewMode === "chunks";
+  const isShared = viewMode === "shared";
   const params = new URLSearchParams({
     min_similarity: minSimilarity.toFixed(2),
-    view_mode: viewMode,
+    view_mode: isShared ? "hubs" : viewMode,
     discovery_mode: discoveryMode,
     status: isChunks ? "suggested" : (filters?.status ?? "all"),
   });
@@ -209,10 +210,10 @@ export function fetchGraph(
   if (filters?.exceptionOnly) {
     params.set("exception_only", "true");
   }
-  if (filters?.hideIsolated) {
+  if (!isShared && filters?.hideIsolated) {
     params.set("hide_isolated", "true");
   }
-  if (filters?.focusNodeId) {
+  if (!isShared && filters?.focusNodeId) {
     params.set("focus_node_id", filters.focusNodeId);
     params.set("depth", String(filters.focusDepth ?? 1));
   }

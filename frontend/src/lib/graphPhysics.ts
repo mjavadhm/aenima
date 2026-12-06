@@ -214,6 +214,14 @@ export function stepForceSimulation(
   const gravity = spacious ? 0.0075 : 0.011;
   const repulsionStrength = spacious ? 9700 : 5800;
   const restingGap = spacious ? 115 : 78;
+  const sharedPairs = new Set<string>();
+  const springs = edges.filter((edge) => {
+    if (!edge.evidence.shared) return true;
+    const pair = `${edge.source_id}:${edge.target_id}`;
+    if (sharedPairs.has(pair)) return false;
+    sharedPairs.add(pair);
+    return true;
+  });
 
   for (let step = 0; step < iterations; step += 1) {
     // Repulsion & weak central gravity
@@ -254,7 +262,7 @@ export function stepForceSimulation(
     }
 
     // Spring attraction along active edges
-    for (const edge of edges) {
+    for (const edge of springs) {
       const src = nodeById.get(edgeSourceKey(edge));
       const dst = nodeById.get(edgeTargetKey(edge));
       if (!src || !dst || src === dst) continue;
@@ -333,7 +341,9 @@ export function computeParallelEdgeGeometries(
 
       const baseSweep = Math.min(44, Math.max(18, len * 0.14));
       let offset = baseSweep;
-      if (total > 1) {
+      if (edge.evidence.shared) {
+        offset = (idx - (total - 1) / 2) * 58;
+      } else if (total > 1) {
         const centeredIndex = idx - (total - 1) / 2;
         offset = centeredIndex * 36 + baseSweep * 0.4;
       }
@@ -356,7 +366,7 @@ export function computeParallelEdgeGeometries(
         ty,
         midX,
         midY,
-        color: edge.dimension_color || sourceHue,
+        color: edge.display_color || edge.dimension_color || sourceHue,
         sourceHue,
         targetHue,
         label: edge.concept_name || edge.dimension_name || "",

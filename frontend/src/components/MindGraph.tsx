@@ -68,8 +68,8 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-function zoomAt(camera: CameraTransform, factor: number, x: number, y: number, isHubView: boolean) {
-  const scale = Math.max(isHubView ? 0.16 : 0.35, Math.min(isHubView ? 4 : 2.6, camera.scale * factor));
+function zoomAt(camera: CameraTransform, factor: number, x: number, y: number, isConceptGraph: boolean) {
+  const scale = Math.max(isConceptGraph ? 0.16 : 0.35, Math.min(isConceptGraph ? 4 : 2.6, camera.scale * factor));
   const ratio = scale / camera.scale;
   camera.x = x - (x - camera.x) * ratio;
   camera.y = y - (y - camera.y) * ratio;
@@ -99,13 +99,14 @@ export function MindGraph({
   onSelectEdge,
 }: MindGraphProps) {
   const [controlsOpen, setControlsOpen] = useState(false);
+  const isConceptGraph = viewMode === "hubs" || viewMode === "shared";
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const topControlsRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
   const sizeRef = useRef({ width: 0, height: 0, topPad: 56, bottomPad: 92, verticalStretch: 1 });
-  const hubViewRef = useRef(viewMode === "hubs");
+  const conceptViewRef = useRef(isConceptGraph);
 
   const simNodesRef = useRef<SimNode[]>([]);
   const edgesRef = useRef<GraphEdge[]>([]);
@@ -131,7 +132,7 @@ export function MindGraph({
   const visibleEdges = useMemo(
     () =>
       edges.filter((edge) =>
-        viewMode === "hubs"
+        isConceptGraph
           ? true
           : viewMode === "chunks"
           ? edge.discovery_mode === "chunk_to_chunk" && (edge.similarity ?? 0) >= minSimilarity
@@ -139,7 +140,7 @@ export function MindGraph({
             ((edge.discovery_mode ?? "whole") === discoveryMode &&
               (edge.similarity ?? 0) >= minSimilarity)
       ),
-    [edges, viewMode, discoveryMode, minSimilarity]
+    [edges, isConceptGraph, viewMode, discoveryMode, minSimilarity]
   );
 
   const acceptedCount = useMemo(
@@ -150,7 +151,9 @@ export function MindGraph({
   const activeLensCount = countActiveLenses(filters, viewMode);
   const hasActiveLenses = activeLensCount > 0 || Boolean(filters.focusNodeId);
   const activeModeLabel =
-    viewMode === "hubs"
+    viewMode === "shared"
+      ? "پیوند مستقیم"
+      : viewMode === "hubs"
       ? "هاب حس‌ها"
       : viewMode === "chunks"
       ? "چانک به چانک"
@@ -161,7 +164,7 @@ export function MindGraph({
     const projected = verticalStretch === 1 ? simNodes : simNodes.map((node) => ({
       ...node, y: node.y * verticalStretch,
     }));
-    return hubViewRef.current
+    return conceptViewRef.current
       ? computeFitTransform(projected, width, height, topPad, bottomPad, 0.16)
       : computeFitTransform(simNodes, width, height);
   }, []);
@@ -179,7 +182,7 @@ export function MindGraph({
     const cam = cameraRef.current;
     const simNodes = simNodesRef.current;
     const currentEdges = edgesRef.current;
-    const isHubView = hubViewRef.current;
+    const isConceptGraph = conceptViewRef.current;
     const labelMarkers: LabelMarker[] = [];
 
     ctx.save();
@@ -193,7 +196,7 @@ export function MindGraph({
     const coordMap = new Map<string, { x: number; y: number }>();
     const hueMap = new Map<string, string>();
     for (const node of simNodes) {
-      const y = isHubView ? node.y * verticalStretch : node.y;
+      const y = isConceptGraph ? node.y * verticalStretch : node.y;
       displayCoords.push({ node, x: node.x, y });
       coordMap.set(node.id, { x: node.x, y });
       hueMap.set(node.id, node.hue);
@@ -255,8 +258,8 @@ export function MindGraph({
       const simNorm = Math.min(1, Math.max(0, (geom.similarity - 0.72) / 0.2));
 
       const baseAlpha = !isLit ? 0.12 : isSelected ? 0.98
-        : isHubView ? (hasHighlight ? 0.74 : 0.48) : isAccepted ? 0.88 : 0.34 + simNorm * 0.36;
-      const lineWidth = isHubView
+        : isConceptGraph ? (hasHighlight ? 0.74 : 0.48) : isAccepted ? 0.88 : 0.34 + simNorm * 0.36;
+      const lineWidth = isConceptGraph
         ? (isSelected ? 2.2 : 1.15) / cam.scale
         : isSelected ? 2.1 : isAccepted ? 1.45 : 0.85 + simNorm * 0.5;
 
@@ -267,9 +270,9 @@ export function MindGraph({
 
       if (isAccepted || isSelected) {
         const solidColor = isSelected ? "#ffffff" : geom.color;
-        if (!isHubView || isSelected) {
+        if (!isConceptGraph || isSelected) {
           ctx.strokeStyle = hexToRgba(solidColor, baseAlpha * 0.2);
-          ctx.lineWidth = lineWidth + (isHubView ? 3 / cam.scale : 3);
+          ctx.lineWidth = lineWidth + (isConceptGraph ? 3 / cam.scale : 3);
           ctx.stroke();
         }
 
@@ -289,7 +292,7 @@ export function MindGraph({
       }
       ctx.restore();
 
-      if (!isHubView && isAccepted && geom.label && isLit) {
+      if (!isConceptGraph && isAccepted && geom.label && isLit) {
         ctx.save();
         ctx.direction = "rtl";
         ctx.font = '500 10px "Vazirmatn", sans-serif';
@@ -322,7 +325,7 @@ export function MindGraph({
       const isLit = !hasHighlight || litNodes.has(node.id);
       const alpha = isLit ? 1 : 0.2;
 
-      const markerRadius = isHubView
+      const markerRadius = isConceptGraph
         ? Math.min(11, Math.max(node.isConcept ? 5.5 : 4.5, node.radius * cam.scale)) / cam.scale
         : node.radius;
       const r = markerRadius * (isSelected || isFocused ? 1.25 : 1);
@@ -358,27 +361,27 @@ export function MindGraph({
 
       ctx.fillStyle = "rgba(255, 255, 255, 0.82)";
       ctx.beginPath();
-      ctx.arc(x, y, Math.max(isHubView ? 1.3 / cam.scale : 1.5, r * 0.42), 0, Math.PI * 2);
+      ctx.arc(x, y, Math.max(isConceptGraph ? 1.3 / cam.scale : 1.5, r * 0.42), 0, Math.PI * 2);
       ctx.fill();
 
       // Thin accent ring for exceptions or selection/focus
       if (node.isException) {
         ctx.strokeStyle = hexToRgba("#fbbf24", 0.88);
-        ctx.lineWidth = isHubView ? 1.1 / cam.scale : 1.1;
+        ctx.lineWidth = isConceptGraph ? 1.1 / cam.scale : 1.1;
         ctx.beginPath();
-        ctx.arc(x, y, r + (isHubView ? 3 / cam.scale : 3), 0, Math.PI * 2);
+        ctx.arc(x, y, r + (isConceptGraph ? 3 / cam.scale : 3), 0, Math.PI * 2);
         ctx.stroke();
       }
       if (isSelected || isFocused) {
         ctx.strokeStyle = isSelected ? "#ffffff" : hexToRgba(hue, 0.9);
-        ctx.lineWidth = isHubView ? 1.2 / cam.scale : 1.2;
+        ctx.lineWidth = isConceptGraph ? 1.2 / cam.scale : 1.2;
         ctx.beginPath();
-        ctx.arc(x, y, r + (node.isException ? 5.5 : 3.8) / (isHubView ? cam.scale : 1), 0, Math.PI * 2);
+        ctx.arc(x, y, r + (node.isException ? 5.5 : 3.8) / (isConceptGraph ? cam.scale : 1), 0, Math.PI * 2);
         ctx.stroke();
       }
 
       // Quiet clean Persian micro-label
-      if (isHubView) {
+      if (isConceptGraph) {
         labelMarkers.push({
           id: node.id,
           text: node.label,
@@ -408,7 +411,7 @@ export function MindGraph({
 
     ctx.restore();
     graphLabelsRef.current = [];
-    if (!isHubView) return;
+    if (!isConceptGraph) return;
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -475,7 +478,7 @@ export function MindGraph({
       );
 
       if (dragging || hasVelocity) {
-        stepForceSimulation(simNodes, edgesRef.current, 1, dragging, hubViewRef.current);
+        stepForceSimulation(simNodes, edgesRef.current, 1, dragging, conceptViewRef.current);
       }
 
       const targetCam = targetCameraRef.current;
@@ -558,9 +561,8 @@ export function MindGraph({
 
   // Rebuild simulation nodes & warm-start when data changes
   useEffect(() => {
-    const isHubView = viewMode === "hubs";
-    const viewChanged = hubViewRef.current !== isHubView;
-    hubViewRef.current = isHubView;
+    const viewChanged = conceptViewRef.current !== isConceptGraph;
+    conceptViewRef.current = isConceptGraph;
     if (viewChanged) {
       hasCenteredRef.current = false;
       targetCameraRef.current = null;
@@ -576,17 +578,17 @@ export function MindGraph({
     }
 
     const prevMap = new Map(viewChanged ? [] : simNodesRef.current.map((n) => [n.id, n]));
-    const nextSimNodes = buildSimNodes(nodes, visibleEdges, prevMap, isHubView);
+    const nextSimNodes = buildSimNodes(nodes, visibleEdges, prevMap, isConceptGraph);
     const nodeSignature = JSON.stringify([
       viewMode,
       nodes.map((n) => [n.id, n.is_exception, n.impact]),
-      isHubView ? visibleEdges.map((edge) => edge.id).sort() : [],
+      isConceptGraph ? visibleEdges.map((edge) => edge.id).sort() : [],
     ]);
     const structureChanged = viewChanged || nodeSignature !== prevNodeSignatureRef.current;
 
     if (structureChanged) {
       prevNodeSignatureRef.current = nodeSignature;
-      stepForceSimulation(nextSimNodes, visibleEdges, 140, null, isHubView);
+      stepForceSimulation(nextSimNodes, visibleEdges, 140, null, isConceptGraph);
       nextSimNodes.forEach((n) => {
         n.vx = 0;
         n.vy = 0;
@@ -603,7 +605,7 @@ export function MindGraph({
           scheduleMotionLoop();
         }
       }
-    } else if (!isHubView) {
+    } else if (!isConceptGraph) {
       stepForceSimulation(nextSimNodes, visibleEdges, 28);
       nextSimNodes.forEach((n) => {
         n.vx = 0;
@@ -613,7 +615,7 @@ export function MindGraph({
 
     simNodesRef.current = nextSimNodes;
     drawGraph();
-  }, [nodes, visibleEdges, viewMode, drawGraph, fitToStage, scheduleMotionLoop]);
+  }, [nodes, visibleEdges, viewMode, isConceptGraph, drawGraph, fitToStage, scheduleMotionLoop]);
 
   // Observe canvas container resize cleanly
   useEffect(() => {
@@ -629,7 +631,7 @@ export function MindGraph({
       const dockTop = dockRef.current?.getBoundingClientRect().top ?? rect.bottom - 56;
       const topPad = Math.max(56, headerBottom - rect.top + 8);
       const bottomPad = Math.max(56, rect.bottom - dockTop + 8);
-      const verticalStretch = hubViewRef.current && rect.width > 0
+      const verticalStretch = conceptViewRef.current && rect.width > 0
         ? Math.min(1.85, Math.max(1, (rect.height - topPad - bottomPad) / rect.width))
         : 1;
       sizeRef.current = { width: rect.width, height: rect.height, topPad, bottomPad, verticalStretch };
@@ -645,7 +647,7 @@ export function MindGraph({
         cameraRef.current = fitToStage(simNodesRef.current);
         targetCameraRef.current = null;
         hasCenteredRef.current = true;
-      } else if (hubViewRef.current && previous.width > 0 && rect.width > 0) {
+      } else if (conceptViewRef.current && previous.width > 0 && rect.width > 0) {
         const dx = (rect.width - previous.width) / 2;
         const dy = (rect.height + topPad - bottomPad - previous.height - previous.topPad + previous.bottomPad) / 2;
         cameraRef.current.x += dx;
@@ -752,7 +754,7 @@ export function MindGraph({
         if (pinchLastDist > 10) {
           const cam = cameraRef.current;
           const zoomFactor = dist / pinchLastDist;
-          zoomAt(cam, zoomFactor, center.x, center.y, hubViewRef.current);
+          zoomAt(cam, zoomFactor, center.x, center.y, conceptViewRef.current);
           cam.x += center.x - pinchLastCenter.x;
           cam.y += center.y - pinchLastCenter.y;
           drawGraph();
@@ -836,7 +838,7 @@ export function MindGraph({
       const local = toLocal(e.clientX, e.clientY);
       const cam = cameraRef.current;
       const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9;
-      zoomAt(cam, zoomFactor, local.x, local.y, hubViewRef.current);
+      zoomAt(cam, zoomFactor, local.x, local.y, conceptViewRef.current);
       drawGraph();
     };
 
@@ -864,7 +866,7 @@ export function MindGraph({
       n.vx += Math.cos(a) * 10;
       n.vy += Math.sin(a) * 10;
     });
-    stepForceSimulation(simNodes, edgesRef.current, 60, null, hubViewRef.current);
+    stepForceSimulation(simNodes, edgesRef.current, 60, null, conceptViewRef.current);
 
     const { width, height } = sizeRef.current;
     if (width > 0 && height > 0) {
@@ -876,7 +878,7 @@ export function MindGraph({
   function handleZoom(factor: number) {
     const { width, height, topPad, bottomPad } = sizeRef.current;
     targetCameraRef.current = null;
-    zoomAt(cameraRef.current, factor, width / 2, (height + topPad - bottomPad) / 2, hubViewRef.current);
+    zoomAt(cameraRef.current, factor, width / 2, (height + topPad - bottomPad) / 2, conceptViewRef.current);
     drawGraph();
   }
 
@@ -889,7 +891,7 @@ export function MindGraph({
   const notesDiscoveryMode = discoveryMode === "whole" ? "whole" : "whole_on_axes";
 
   return (
-    <section className={`graph-stage${viewMode === "hubs" ? " hub-graph-stage" : ""}`} aria-label="بوم گراف ذهن">
+    <section className={`graph-stage${isConceptGraph ? " hub-graph-stage" : ""}`} aria-label="بوم گراف ذهن">
       <div ref={topControlsRef} className="graph-floating-top">
         <div className="graph-top-row">
           <AppLink
@@ -914,35 +916,43 @@ export function MindGraph({
               هاب حس‌ها
             </AppLink>
             <AppLink
-              to={buildGraphHref({ viewMode: "notes", notesDiscoveryMode })}
-              className={`view-switch-btn ${viewMode === "notes" ? "is-active" : ""}`}
-              onNavigate={() => onChangeViewMode("notes")}
+              to={buildGraphHref({ viewMode: "shared" })}
+              className={`view-switch-btn ${viewMode === "shared" ? "is-active" : ""}`}
+              onNavigate={() => onChangeViewMode("shared")}
             >
-              گراف قدیمی
+              پیوند مستقیم
             </AppLink>
-            <AppLink
-              to={buildGraphHref({ viewMode: "chunks", notesDiscoveryMode })}
-              className={`view-switch-btn ${viewMode === "chunks" ? "is-active" : ""}`}
-              onNavigate={() => onChangeViewMode("chunks")}
+            <select
+              aria-label="نماهای قدیمی"
+              className={`view-switch-btn graph-archive-view${isConceptGraph ? "" : " is-active"}`}
+              value={isConceptGraph ? "" : viewMode}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (next === "notes" || next === "chunks") onChangeViewMode(next);
+              }}
             >
-              تکه‌های قدیمی
-            </AppLink>
+              <option value="" disabled>قدیمی</option>
+              <option value="notes">گراف قدیمی</option>
+              <option value="chunks">تکه‌های قدیمی</option>
+            </select>
           </div>
         </div>
 
-        {viewMode === "hubs" && nodes.length > 0 && (
+        {isConceptGraph && nodes.length > 0 && (
           <select
             className="graph-hub-picker select-input" aria-label="باز کردن گره"
             value="" onChange={(event) => {
               if (event.target.value) onSelectNode(event.target.value);
             }}
           >
-            <option value="">باز کردن حس یا نوشته</option>
-            <optgroup label="حس‌ها">
-              {nodes.filter((node) => node.type === "concept").map((node) =>
-                <option key={node.id} value={node.id}>{node.label}</option>
-              )}
-            </optgroup>
+            <option value="">{viewMode === "shared" ? "باز کردن نوشته" : "باز کردن حس یا نوشته"}</option>
+            {viewMode === "hubs" && (
+              <optgroup label="حس‌ها">
+                {nodes.filter((node) => node.type === "concept").map((node) =>
+                  <option key={node.id} value={node.id}>{node.label}</option>
+                )}
+              </optgroup>
+            )}
             <optgroup label="نوشته‌ها">
               {nodes.filter((node) => node.type !== "concept").map((node) =>
                 <option key={node.id} value={node.id}>{node.label}</option>
@@ -1015,7 +1025,7 @@ export function MindGraph({
             <>
               <p className="graph-empty-title">بوم آمادهٔ اولین گره است</p>
               <p className="graph-empty-copy">
-                {viewMode === "hubs"
+                {isConceptGraph
                   ? "یک نوشته ثبت کن، خط‌های مربوط رو بسته کن و بسته رو به یک حس وصل کن."
                   : "این نما پیوندهای ذخیره‌شدهٔ گراف قدیمی رو نشون می‌ده."}
               </p>
@@ -1028,9 +1038,11 @@ export function MindGraph({
       ) : (
         <div ref={wrapperRef} className="cy-wrapper">
           <canvas ref={canvasRef} className="cy-canvas" aria-label="گره‌ها و اتصال‌های گراف" />
-          {viewMode === "hubs" && acceptedCount === 0 && (
+          {isConceptGraph && acceptedCount === 0 && (
             <p className="single-node-caption">
-              برای ساخت اولین پیوند، یک نوشته رو باز کن و بسته‌ای از خط‌هاش رو به یک حس وصل کن.
+              {viewMode === "shared"
+                ? "پیوند مستقیم وقتی ظاهر می‌شه که دو نوشته به یک حس مشترک وصل باشن."
+                : "برای ساخت اولین پیوند، یک نوشته رو باز کن و بسته‌ای از خط‌هاش رو به یک حس وصل کن."}
             </p>
           )}
         </div>
@@ -1043,8 +1055,12 @@ export function MindGraph({
           onClick={() => setControlsOpen((prev) => !prev)}
         >
           <span>{activeModeLabel}</span>
-          <span className="dock-sep">·</span>
-          <span>{toPersianDigits(Math.round(minSimilarity * 100))}٪</span>
+          {viewMode !== "shared" && (
+            <>
+              <span className="dock-sep">·</span>
+              <span>{toPersianDigits(Math.round(minSimilarity * 100))}٪</span>
+            </>
+          )}
           {activeLensCount > 0 && (
             <span className="dock-lens-badge">{toPersianDigits(activeLensCount)} لنز</span>
           )}
@@ -1055,7 +1071,7 @@ export function MindGraph({
             چیدمان
           </button>
         )}
-        {viewMode === "hubs" && nodes.length > 0 && (
+        {isConceptGraph && nodes.length > 0 && (
           <div className="graph-zoom" role="group" aria-label="بزرگ‌نمایی گراف">
             <button type="button" aria-label="بزرگ‌نمایی" title="بزرگ‌نمایی" onClick={() => handleZoom(1.3)}>+</button>
             <button type="button" aria-label="کوچک‌نمایی" title="کوچک‌نمایی" onClick={() => handleZoom(1 / 1.3)}>−</button>
@@ -1079,8 +1095,8 @@ export function MindGraph({
               <div>
                 <h3 className="controls-sheet-title">تنظیمات و لنزهای گراف</h3>
                 <p className="controls-sheet-meta">
-                  {viewMode === "hubs"
-                    ? `${toPersianDigits(nodes.length)} گره · ${toPersianDigits(acceptedCount)} اتصال تأییدشده`
+                  {isConceptGraph
+                    ? `${toPersianDigits(nodes.length)} ${viewMode === "shared" ? "نوشته" : "گره"} · ${toPersianDigits(acceptedCount)} اتصال تأییدشده`
                     : viewMode === "chunks"
                     ? `${toPersianDigits(nodes.length)} تکه · ${toPersianDigits(visibleEdges.length)} پیوند معنایی`
                     : `${toPersianDigits(nodes.length)} نوشته · ${toPersianDigits(acceptedCount)} خط معنادار · ${toPersianDigits(suggestedCount)} خط خام`}
@@ -1099,7 +1115,7 @@ export function MindGraph({
             </div>
 
             <div className="controls-sheet-body">
-              {viewMode === "hubs" ? null : viewMode === "notes" ? (
+              {isConceptGraph ? null : viewMode === "notes" ? (
                 <div className="lens-group">
                   <span className="lens-heading">نمایش پیوندهای قدیمی</span>
                   <div className="mode-switch mode-switch-two" role="group" aria-label="نوع پیوندهای قدیمی">
@@ -1127,7 +1143,7 @@ export function MindGraph({
               <div className="lens-group">
                 <div className="lens-heading-row">
                   <label htmlFor="similarity-slider" className="lens-heading">
-                    حساسیت شباهت
+                    {isConceptGraph ? "حساسیت پیشنهادها" : "حساسیت شباهت"}
                   </label>
                   <span className="slider-value-neon">
                     {toPersianDigits(Math.round(minSimilarity * 100))}٪
@@ -1138,7 +1154,7 @@ export function MindGraph({
                   <input
                     id="similarity-slider"
                     type="range"
-                    min={viewMode === "hubs" ? 0.55 : 0.72}
+                    min={isConceptGraph ? 0.55 : 0.72}
                     max={0.92}
                     step={0.01}
                     value={minSimilarity}

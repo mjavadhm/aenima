@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createThreadLink, fetchBundleSuggestions, fetchConceptSuggestions } from "../lib/api";
 import { toPersianDigits } from "../lib/jalali";
 import { buildNoteHref } from "../lib/router";
-import type { BundleSuggestion, GraphEdge, GraphNode, LineSpan } from "../types";
+import type { BundleSuggestion, GraphEdge, GraphNode, LineSpan, ThreadWitness } from "../types";
 import { AppLink } from "./AppLink";
 
 interface Props {
@@ -10,6 +10,7 @@ interface Props {
   edge: GraphEdge | null;
   nodes: Map<string, GraphNode>;
   edges: GraphEdge[];
+  sharedMode?: boolean;
   sensitivity: number;
   onSelectEdge: (id: string) => void;
   onSelectNode: (id: string) => void;
@@ -23,22 +24,9 @@ function lineLabel(spans: LineSpan[]): string {
   ).join("، ");
 }
 
-export function HubInspector({
-  node, edge, nodes, edges, sensitivity, onSelectEdge, onSelectNode, onRefresh, onClose,
-}: Props) {
-  const [results, setResults] = useState<BundleSuggestion[] | null>(null);
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
+function EvidenceNote({ note, evidence }: { note: GraphNode; evidence: ThreadWitness }) {
   const witness = useRef<HTMLDivElement>(null);
-  const isHub = node?.type === "concept";
-  const evidenceNote = edge ? nodes.get(edge.source_id) : undefined;
-  const spans = edge?.evidence.spans ?? [];
-  const related = node ? edges.filter((link) =>
-    link.graph_source_id === node.id || link.graph_target_id === node.id
-  ) : [];
-  const suggestions = (results ?? []).filter((item) => item.similarity >= sensitivity);
-  const title = edge?.concept_name || node?.label || "پیوند نوشته و حس";
+  const { spans, needsReview } = evidence;
 
   function showLine(index: number) {
     const container = witness.current;
@@ -49,9 +37,64 @@ export function HubInspector({
   }
 
   useEffect(() => {
-    const first = edge?.evidence.spans?.[0]?.[0];
+    const first = spans[0]?.[0];
     if (first !== undefined) showLine(first);
-  }, [edge]);
+  }, [spans]);
+
+  return (
+    <section className="hub-inspector-section" aria-label={note.label}>
+      <AppLink className="ghost-btn" to={buildNoteHref(note.id)}>
+        باز کردن نوشته {note.title || note.label}
+      </AppLink>
+      {needsReview && <p className="inspector-hint">متن این نوشته عوض شده و شاهد نیاز به بازبینی داره.</p>}
+      {!needsReview && spans.length === 0 && <p className="inspector-hint">برای این نوشته خط شاهدی انتخاب نشده.</p>}
+      {spans.length > 0 && (
+        <>
+          {spans.length > 1 && (
+            <div className="bundle-link-row">
+              {spans.map((span) => (
+                <button type="button" className="ghost-btn" key={span.join(":")} onClick={() => showLine(span[0])}>
+                  خط {lineLabel([span])}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="bundle-lines" role="region" aria-label="متن با خط‌های شاهد" ref={witness}>
+            {note.content.split(/\r\n|\r|\n/).map((line, index) => {
+              const marked = spans.some(([start, end]) => index >= start && index <= end);
+              return (
+                <div key={index} className={`bundle-line hub-witness-line${marked ? " is-highlighted" : ""}`}>
+                  <span className="bundle-line-number">{toPersianDigits(index + 1)}</span>
+                  <span className="bundle-line-text">{line || "\u00a0"}</span>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function HubInspector({
+  node, edge, nodes, edges, sharedMode = false, sensitivity, onSelectEdge, onSelectNode, onRefresh, onClose,
+}: Props) {
+  const [results, setResults] = useState<BundleSuggestion[] | null>(null);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const isHub = node?.type === "concept";
+  const evidenceNote = edge ? nodes.get(edge.source_id) : undefined;
+  const shared = edge?.evidence.shared;
+  const otherEvidenceNote = shared && edge ? nodes.get(edge.target_id) : undefined;
+  const parallel = shared && edge ? edges.filter((link) =>
+    link.source_id === edge.source_id && link.target_id === edge.target_id
+  ) : [];
+  const related = node ? edges.filter((link) =>
+    link.graph_source_id === node.id || link.graph_target_id === node.id
+  ) : [];
+  const suggestions = (results ?? []).filter((item) => item.similarity >= sensitivity);
+  const title = edge?.concept_name || node?.label || "پیوند نوشته و حس";
 
   async function search() {
     if (!node) return;
@@ -94,60 +137,49 @@ export function HubInspector({
       <header className="inspector-header">
         <div>
           <h3 className="inspector-title">{title}</h3>
-          {edge && <p className="inspector-subtitle">شاهد این ارتباط</p>}
+          {edge && <p className="inspector-subtitle">{shared ? "حس مشترک این دو نوشته" : "شاهد این ارتباط"}</p>}
         </div>
         <button type="button" className="ghost-btn" onClick={onClose}>بستن</button>
       </header>
-      {edge && (
-        <>
-          {evidenceNote && (
-            <AppLink className="ghost-btn" to={buildNoteHref(evidenceNote.id)}>
-              باز کردن نوشته {evidenceNote.title || evidenceNote.label}
-            </AppLink>
-          )}
-          {edge.evidence.needs_review && <p className="inspector-hint">متن نوشته عوض شده و شاهد نیاز به بازبینی داره.</p>}
-          {!edge.evidence.needs_review && spans.length === 0 && <p className="inspector-hint">برای این ارتباط خطی انتخاب نشده.</p>}
-          {evidenceNote && spans.length > 0 && (
-            <>
-              {spans.length > 1 && (
-                <div className="bundle-link-row">
-                  {spans.map((span) => (
-                    <button type="button" className="ghost-btn" key={span.join(":")} onClick={() => showLine(span[0])}>
-                      خط {lineLabel([span])}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="bundle-lines" role="region" aria-label="متن با خط‌های شاهد" ref={witness}>
-                {evidenceNote.content.split(/\r\n|\r|\n/).map((line, index) => {
-                  const marked = spans.some(([start, end]) => index >= start && index <= end);
-                  return (
-                    <div key={index} className={`bundle-line hub-witness-line${marked ? " is-highlighted" : ""}`}>
-                      <span className="bundle-line-number">{toPersianDigits(index + 1)}</span>
-                      <span className="bundle-line-text">{line || "\u00a0"}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </>
+      {parallel.length > 1 && (
+        <div className="bundle-link-row" role="group" aria-label="حس‌های مشترک">
+          {parallel.map((link) => (
+            <button
+              type="button" key={link.id} className="ghost-btn shared-edge-chip" aria-pressed={edge?.id === link.id}
+              onClick={() => onSelectEdge(link.id)}
+            >
+              <span aria-hidden="true" className="dim-dot" style={{ backgroundColor: link.display_color }} />
+              {link.concept_name}
+            </button>
+          ))}
+        </div>
+      )}
+      {edge && evidenceNote && (
+        <EvidenceNote note={evidenceNote} evidence={shared?.source ?? {
+          spans: edge.evidence.spans ?? [], needsReview: edge.evidence.needs_review ?? false,
+        }} />
+      )}
+      {shared && otherEvidenceNote && (
+        <EvidenceNote note={otherEvidenceNote} evidence={shared.target} />
       )}
       {!edge && node && (
         <>
           {isHub && node.content && <p className="full-note-body">{node.content}</p>}
           {!isHub && <AppLink className="ghost-btn" to={buildNoteHref(node.id)}>باز کردن نوشته و بسته‌ها</AppLink>}
           <section className="hub-inspector-section">
-            <h4>{isHub ? "نوشته‌های متصل" : "حس‌های متصل"}</h4>
+            <h4>{isHub || sharedMode ? "نوشته‌های متصل" : "حس‌های متصل"}</h4>
             {related.length === 0 && <p className="inspector-hint">هنوز اتصالی ثبت نشده.</p>}
             {related.map((link) => {
-              const label = isHub ? nodes.get(link.source_id)?.label : link.concept_name;
+              const otherId = link.source_id === node.id ? link.target_id : link.source_id;
+              const label = sharedMode
+                ? `${nodes.get(otherId)?.label ?? "نوشته"} · ${link.concept_name ?? ""}`
+                : isHub ? nodes.get(link.source_id)?.label : link.concept_name;
               return (
                 <div className="bundle-link-row" key={link.id}>
                   <button type="button" className="ghost-btn" onClick={() => onSelectEdge(link.id)}>
                     {label || "اتصال"}{link.evidence.needs_review ? " · نیاز به بازبینی" : ""}
                   </button>
-                  {!isHub && link.graph_target_id && (
+                  {!isHub && !sharedMode && link.graph_target_id && (
                     <button
                       type="button" className="ghost-btn"
                       onClick={() => onSelectNode(link.graph_target_id!)}

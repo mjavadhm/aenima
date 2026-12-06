@@ -1,7 +1,7 @@
 export type OccurredPrecision = "exact" | "day" | "month" | "year";
 export type EdgeOrigin = "ai_suggested" | "manual";
 export type EdgeStatus = "suggested" | "accepted" | "rejected";
-export type GraphViewMode = "notes" | "chunks" | "hubs";
+export type GraphViewMode = "notes" | "chunks" | "hubs" | "shared";
 export type DiscoveryMode = "whole" | "whole_on_axes" | "chunk_to_chunk";
 export type GraphStatusFilter = "all" | "accepted" | "suggested";
 export type GraphFilterLogic = "or" | "and";
@@ -226,6 +226,12 @@ export interface EdgeEvidence {
   target_score?: number;
   chunk_source?: EdgeChunkEvidence;
   chunk_target?: EdgeChunkEvidence;
+  shared?: { source: ThreadWitness; target: ThreadWitness };
+}
+
+export interface ThreadWitness {
+  spans: LineSpan[];
+  needsReview: boolean;
 }
 
 export interface GraphEdge {
@@ -245,6 +251,7 @@ export interface GraphEdge {
   dimension_id: number | null;
   dimension_name: string | null;
   dimension_color: string | null;
+  display_color?: string;
   concept_id: string | null;
   concept_name: string | null;
   note: string | null;

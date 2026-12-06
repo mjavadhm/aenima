@@ -1049,6 +1049,21 @@ body,
   color: var(--bone);
 }
 
+.graph-archive-view {
+  color-scheme: dark;
+  border-radius: 999px;
+  max-inline-size: 6.6rem;
+}
+
+.graph-archive-view option {
+  background: var(--ink-surface);
+}
+
+.shared-edge-chip[aria-pressed="true"] {
+  color: var(--neon);
+  border-color: var(--neon-line);
+}
+
 .graph-brand-minimal {
   display: inline-flex;
   align-items: baseline;

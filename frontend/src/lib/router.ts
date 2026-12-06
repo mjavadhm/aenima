@@ -84,7 +84,7 @@ export function parseLocation(
   const params = new URLSearchParams(search);
 
   const view = params.get("view");
-  const viewMode: GraphViewMode = view === "chunks" || view === "notes" || view === "hubs"
+  const viewMode: GraphViewMode = view === "chunks" || view === "notes" || view === "hubs" || view === "shared"
     ? view
     : cleanPath === "/" && (params.has("mode") || params.has("edge")) ? "notes" : "hubs";
   const notesDiscoveryMode = params.get("mode") === "whole" ? "whole" : "whole_on_axes";
@@ -211,7 +211,7 @@ export function parseLocation(
 
 export function buildGraphHref(options?: Partial<GraphQueryOptions>): string {
   const params = new URLSearchParams();
-  if (options?.viewMode === "chunks" || options?.viewMode === "notes") {
+  if (options?.viewMode === "chunks" || options?.viewMode === "notes" || options?.viewMode === "shared") {
     params.set("view", options.viewMode);
   }
   if (options?.viewMode === "hubs" && options.inspectEdgeId) {
