@@ -14,6 +14,7 @@ export interface SimNode {
   id: string;
   label: string;
   isException: boolean;
+  isConcept: boolean;
   impact: number | null;
   degree: number;
   hue: string;
@@ -155,7 +156,8 @@ function assignNodeHues(nodes: GraphNode[], edges: GraphEdge[]): Map<string, str
 export function buildSimNodes(
   nodes: GraphNode[],
   edges: GraphEdge[],
-  previousMap: Map<string, SimNode>
+  previousMap: Map<string, SimNode>,
+  spacious = false
 ): SimNode[] {
   const degreeMap = new Map<string, number>();
   for (const edge of edges) {
@@ -166,7 +168,7 @@ export function buildSimNodes(
   }
 
   const nodeHues = assignNodeHues(nodes, edges);
-  const spread = Math.max(125, 68 * Math.sqrt(Math.max(1, nodes.length)));
+  const spread = Math.max(125, (spacious ? 94 : 68) * Math.sqrt(Math.max(1, nodes.length)));
   const total = Math.max(1, nodes.length);
 
   return nodes.map((node, index) => {
@@ -178,6 +180,7 @@ export function buildSimNodes(
       id: node.id,
       label: node.label,
       isException: node.is_exception,
+      isConcept: node.type === "concept",
       impact: node.impact,
       degree,
       hue: nodeHues.get(node.id) ?? CONSTELLATION_PALETTE[0],
@@ -186,7 +189,7 @@ export function buildSimNodes(
       vx: prev ? prev.vx : 0,
       vy: prev ? prev.vy : 0,
       phase: prev ? prev.phase : hashPhase(node.id),
-      radius: computeNodeRadius(node.impact, degree),
+      radius: computeNodeRadius(node.impact, degree) + (node.type === "concept" ? 2 : 0),
     };
   });
 }
@@ -195,7 +198,8 @@ export function stepForceSimulation(
   simNodes: SimNode[],
   edges: GraphEdge[],
   iterations = 1,
-  pinnedNodeId: string | null = null
+  pinnedNodeId: string | null = null,
+  spacious = false
 ): void {
   const count = simNodes.length;
   if (count <= 1) {
@@ -207,14 +211,25 @@ export function stepForceSimulation(
   }
 
   const nodeById = new Map(simNodes.map((node) => [node.id, node]));
+  const gravity = spacious ? 0.0075 : 0.011;
+  const repulsionStrength = spacious ? 9700 : 5800;
+  const restingGap = spacious ? 115 : 78;
+  const sharedPairs = new Set<string>();
+  const springs = edges.filter((edge) => {
+    if (!edge.evidence.shared) return true;
+    const pair = `${edge.source_id}:${edge.target_id}`;
+    if (sharedPairs.has(pair)) return false;
+    sharedPairs.add(pair);
+    return true;
+  });
 
   for (let step = 0; step < iterations; step += 1) {
     // Repulsion & weak central gravity
     for (let i = 0; i < count; i += 1) {
       const a = simNodes[i];
       if (a.id !== pinnedNodeId) {
-        a.vx += -a.x * 0.011;
-        a.vy += -a.y * 0.011;
+        a.vx += -a.x * gravity;
+        a.vy += -a.y * gravity;
       }
 
       for (let j = i + 1; j < count; j += 1) {
@@ -228,8 +243,8 @@ export function stepForceSimulation(
           distSq = 1;
         }
         const dist = Math.sqrt(distSq);
-        const minGap = a.radius + b.radius + 78;
-        const repulsion = 5800 / Math.max(distSq, 600);
+        const minGap = a.radius + b.radius + restingGap;
+        const repulsion = repulsionStrength / Math.max(distSq, 600);
         const overlapPush = dist < minGap ? (minGap - dist) * 0.14 : 0;
         const force = repulsion + overlapPush;
         const fx = (dx / dist) * force;
@@ -247,7 +262,7 @@ export function stepForceSimulation(
     }
 
     // Spring attraction along active edges
-    for (const edge of edges) {
+    for (const edge of springs) {
       const src = nodeById.get(edgeSourceKey(edge));
       const dst = nodeById.get(edgeTargetKey(edge));
       if (!src || !dst || src === dst) continue;
@@ -256,7 +271,7 @@ export function stepForceSimulation(
       const dy = dst.y - src.y;
       const dist = Math.max(1, Math.hypot(dx, dy));
       const sim = edge.similarity ?? 0.8;
-      const ideal = edge.status === "accepted" ? 150 : 170 + (1 - sim) * 90;
+      const ideal = spacious ? 228 : edge.status === "accepted" ? 150 : 170 + (1 - sim) * 90;
       const spring = (dist - ideal) * 0.032;
       const fx = (dx / dist) * spring;
       const fy = (dy / dist) * spring;
@@ -326,7 +341,9 @@ export function computeParallelEdgeGeometries(
 
       const baseSweep = Math.min(44, Math.max(18, len * 0.14));
       let offset = baseSweep;
-      if (total > 1) {
+      if (edge.evidence.shared) {
+        offset = (idx - (total - 1) / 2) * 58;
+      } else if (total > 1) {
         const centeredIndex = idx - (total - 1) / 2;
         offset = centeredIndex * 36 + baseSweep * 0.4;
       }
@@ -349,7 +366,7 @@ export function computeParallelEdgeGeometries(
         ty,
         midX,
         midY,
-        color: edge.dimension_color || sourceHue,
+        color: edge.display_color || edge.dimension_color || sourceHue,
         sourceHue,
         targetHue,
         label: edge.concept_name || edge.dimension_name || "",
@@ -366,16 +383,18 @@ export function computeFitTransform(
   width: number,
   height: number,
   topPad = 56,
-  bottomPad = 92
+  bottomPad = 92,
+  minimumScale = 0.45
 ): CameraTransform {
   if (simNodes.length === 0 || width <= 0 || height <= 0) {
     return { x: width / 2, y: height / 2, scale: 1 };
   }
   if (simNodes.length === 1) {
+    const scale = 1.05;
     return {
-      x: width / 2 - simNodes[0].x,
-      y: (height - bottomPad + topPad) / 2 - simNodes[0].y,
-      scale: 1.05,
+      x: width / 2 - simNodes[0].x * scale,
+      y: (height - bottomPad + topPad) / 2 - simNodes[0].y * scale,
+      scale,
     };
   }
 
@@ -396,7 +415,7 @@ export function computeFitTransform(
   const boxH = Math.max(120, maxY - minY);
   const availW = Math.max(160, width - 36);
   const availH = Math.max(160, height - topPad - bottomPad);
-  const scale = Math.max(0.45, Math.min(1.45, Math.min(availW / boxW, availH / boxH)));
+  const scale = Math.max(minimumScale, Math.min(1.45, Math.min(availW / boxW, availH / boxH)));
 
   const centerX = (minX + maxX) / 2;
   const centerY = (minY + maxY) / 2;

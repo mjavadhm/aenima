@@ -228,11 +228,10 @@ export function SearchPanel({
                   {item.matched_chunk ? (
                     <div className="search-chunk-hit">
                       <span className="evidence-title">
-                        تکهٔ هم‌جهت
-                        {item.matched_chunk.start_line !== null &&
-                        item.matched_chunk.start_line !== undefined
-                          ? ` · خط ${toPersianDigits(item.matched_chunk.start_line + 1)}`
-                          : ""}
+                        بستهٔ مرتبط
+                        {item.matched_chunk.spans?.length ? ` · خط ${item.matched_chunk.spans.map(([start, end]) =>
+                          start === end ? toPersianDigits(start + 1) : `${toPersianDigits(start + 1)} تا ${toPersianDigits(end + 1)}`,
+                        ).join("، ")}` : ""}
                       </span>
                       <p className="note-row-excerpt">{item.matched_chunk.text}</p>
                     </div>

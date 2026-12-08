@@ -20,6 +20,7 @@ from app.schemas import (
     PrecisionType,
 )
 from app.services.edge_presenter import build_text_label, resolve_dimension_id, serialize_edges
+from app.services.thread_links import merge_thread_links
 
 router = APIRouter(prefix="/api/concepts", tags=["concepts"])
 
@@ -206,15 +207,22 @@ def delete_concept(concept_id: UUID, db: Session = Depends(get_db)) -> Response:
 
 @router.post("/merge", response_model=ConceptMergeOut)
 def merge_concepts(payload: ConceptMergeRequest, db: Session = Depends(get_db)) -> ConceptMergeOut:
-    """Move all edges from source_concept_id to target_concept_id and delete source in one transaction."""
+    """Move edges and note links to the target, then delete the source."""
     if payload.source_concept_id == payload.target_concept_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Source and target concepts must be different.",
         )
 
-    source = db.get(Concept, payload.source_concept_id)
-    target = db.get(Concept, payload.target_concept_id)
+    concepts = db.scalars(
+        select(Concept)
+        .where(Concept.id.in_((payload.source_concept_id, payload.target_concept_id)))
+        .order_by(Concept.id)
+        .with_for_update()
+    ).all()
+    by_id = {concept.id: concept for concept in concepts}
+    source = by_id.get(payload.source_concept_id)
+    target = by_id.get(payload.target_concept_id)
     if source is None or target is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -226,6 +234,10 @@ def merge_concepts(payload: ConceptMergeRequest, db: Session = Depends(get_db)) 
     ).all()
     for edge in edges_to_move:
         edge.concept_id = target.id
+
+    merge_thread_links(db, source.id, target.id)
+    if target.centroid_embedding is not None:
+        target.centroid_embedding = None
 
     db.delete(source)
     db.commit()

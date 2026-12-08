@@ -83,7 +83,10 @@ export function parseLocation(
   const cleanPath = normalizePathname(pathname);
   const params = new URLSearchParams(search);
 
-  const viewMode: GraphViewMode = params.get("view") === "chunks" ? "chunks" : "notes";
+  const view = params.get("view");
+  const viewMode: GraphViewMode = view === "chunks" || view === "notes" || view === "hubs" || view === "shared"
+    ? view
+    : cleanPath === "/" && (params.has("mode") || params.has("edge")) ? "notes" : "hubs";
   const notesDiscoveryMode = params.get("mode") === "whole" ? "whole" : "whole_on_axes";
   const focusNodeId = params.get("focus") || null;
   const focusDepth: 1 | 2 = params.get("depth") === "2" ? 2 : 1;
@@ -208,10 +211,13 @@ export function parseLocation(
 
 export function buildGraphHref(options?: Partial<GraphQueryOptions>): string {
   const params = new URLSearchParams();
-  if (options?.viewMode === "chunks") {
-    params.set("view", "chunks");
+  if (options?.viewMode === "chunks" || options?.viewMode === "notes" || options?.viewMode === "shared") {
+    params.set("view", options.viewMode);
   }
-  if (options?.viewMode !== "chunks" && options?.notesDiscoveryMode === "whole") {
+  if (options?.viewMode === "hubs" && options.inspectEdgeId) {
+    params.set("view", "hubs");
+  }
+  if (options?.viewMode === "notes" && options?.notesDiscoveryMode === "whole") {
     params.set("mode", "whole");
   }
   if (options?.focusNodeId) {

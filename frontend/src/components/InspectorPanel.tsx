@@ -12,6 +12,7 @@ import { buildEdgeHref, buildNoteHref } from "../lib/router";
 import type { ConceptItem, DimensionItem, GraphEdge, GraphNode } from "../types";
 import { AppLink, NewTabIcon } from "./AppLink";
 import { EdgeAnnotationFields } from "./EdgeAnnotationFields";
+import { NoteBundlePanel } from "./NoteBundlePanel";
 import {
   JalaliDateFields,
   type JalaliSelection,
@@ -671,17 +672,19 @@ export function InspectorPanel({
                 شدت اثر {toPersianDigits(selectedNode.impact)} از ۵
               </span>
             )}
-            {selectedNode.embedding_chunk_count > 1 && (
-              <span className="tag-muted">
-                پردازش‌شده در {toPersianDigits(selectedNode.embedding_chunk_count)} بخش
-              </span>
-            )}
-            {!selectedNode.has_embedding && (
-              <span className="tag-pending">در انتظار ساخت بردار معنایی</span>
-            )}
           </div>
 
-          <div className="full-note-body">{selectedNode.content}</div>
+          {isChunkNode ? (
+            <div className="full-note-body">{selectedNode.content}</div>
+          ) : (
+            <NoteBundlePanel
+              key={`${parentNoteUuid}:${selectedNode.content}`}
+              noteId={parentNoteUuid}
+              content={selectedNode.content}
+              concepts={concepts}
+              onRefresh={onRefresh}
+            />
+          )}
         </>
       )}
 

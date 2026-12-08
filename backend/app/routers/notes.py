@@ -1,15 +1,14 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
-from sqlalchemy import delete, func, or_, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.base import get_db
 from app.db.models import Edge, Node, NodeEmbedding
 from app.schemas import NoteChunkOut, NoteCreate, NoteDetailOut, NoteOut, NoteUpdate
-from app.services.discovery import process_node_embedding
 from app.services.edge_presenter import serialize_edges
 
 router = APIRouter(prefix="/api/notes", tags=["notes"])
@@ -73,10 +72,9 @@ def _to_note_out(node: Node, counts: tuple[int, int]) -> NoteOut:
 @router.post("", response_model=NoteOut, status_code=status.HTTP_201_CREATED)
 def create_note(
     payload: NoteCreate,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> NoteOut:
-    """Persist a note immediately and queue embedding + 3-mode discovery in the background."""
+    """Persist the note as written so the user can add evidence bundles."""
     node = Node(
         type="note",
         title=payload.title,
@@ -90,7 +88,6 @@ def create_note(
     db.commit()
     db.refresh(node)
 
-    background_tasks.add_task(process_node_embedding, node.id)
     return _to_note_out(node, counts=(0, 0))
 
 
@@ -162,10 +159,9 @@ def get_note(note_id: UUID, db: Session = Depends(get_db)) -> NoteDetailOut:
 def update_note(
     note_id: UUID,
     payload: NoteUpdate,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> NoteOut:
-    """Edit note metadata or content while preserving accepted/rejected/manual edges."""
+    """Edit a note while retaining historical edges and revisioned evidence."""
     settings = get_settings()
     node = db.get(Node, note_id)
     if node is None:
@@ -183,33 +179,11 @@ def update_note(
     if "is_exception" in fields and payload.is_exception is not None:
         node.is_exception = payload.is_exception
 
-    content_changed = (
-        "content" in fields
-        and payload.content is not None
-        and payload.content != node.content
-    )
-    if content_changed and payload.content is not None:
+    if "content" in fields and payload.content is not None:
         node.content = payload.content
-        db.execute(
-            delete(NodeEmbedding).where(
-                NodeEmbedding.node_id == node.id,
-                NodeEmbedding.model == settings.gemini_embedding_model,
-            )
-        )
-        db.execute(
-            delete(Edge).where(
-                Edge.origin == "ai_suggested",
-                Edge.status == "suggested",
-                or_(Edge.source_id == node.id, Edge.target_id == node.id),
-            )
-        )
 
     db.commit()
     db.refresh(node)
-
-    if content_changed:
-        background_tasks.add_task(process_node_embedding, node.id)
-        return _to_note_out(node, counts=(0, 0))
 
     counts = _get_node_kind_counts(db, node.id, settings.gemini_embedding_model)
     return _to_note_out(node, counts=counts)

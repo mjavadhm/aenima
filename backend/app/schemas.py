@@ -9,7 +9,7 @@ PrecisionType = Literal["exact", "day", "month", "year"]
 EdgeOriginType = Literal["ai_suggested", "manual"]
 EdgeStatusType = Literal["suggested", "accepted", "rejected"]
 DiscoveryModeType = Literal["whole", "whole_on_axes", "chunk_to_chunk"]
-GraphViewMode = Literal["notes", "chunks"]
+GraphViewMode = Literal["notes", "chunks", "hubs"]
 GraphStatusFilter = Literal["all", "suggested", "accepted"]
 GraphFilterLogic = Literal["or", "and"]
 SearchMode = Literal["lexical", "semantic", "hybrid"]
@@ -347,6 +347,7 @@ class NoteOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     has_embedding: bool = False
+    uses_legacy_discovery: bool = False
     embedding_chunk_count: int = 0
 
 
@@ -362,6 +363,7 @@ class GraphNodeOut(BaseModel):
 
     id: str
     note_id: UUID | None = None
+    concept_id: UUID | None = None
     chunk_id: int | None = None
     start_line: int | None = None
     end_line: int | None = None
@@ -375,6 +377,7 @@ class GraphNodeOut(BaseModel):
     impact: int | None = None
     is_exception: bool
     has_embedding: bool
+    uses_legacy_discovery: bool = False
     embedding_chunk_count: int
     created_at: datetime
 
@@ -420,6 +423,7 @@ class SearchMatchedChunkOut(BaseModel):
     chunk_index: int
     start_line: int | None = None
     end_line: int | None = None
+    spans: list[tuple[int, int]] = Field(default_factory=list)
     text: str
     similarity: float
 

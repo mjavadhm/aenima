@@ -39,8 +39,8 @@ export function countActiveLenses(
   viewMode: GraphViewMode = "notes"
 ): number {
   let count = 0;
-  if (viewMode === "notes") {
-    if (filters.status !== "all") count += 1;
+  if (viewMode !== "chunks") {
+    if (viewMode === "notes" && filters.status !== "all") count += 1;
     if (filters.dimensionIds.length > 0) count += 1;
     if (filters.conceptIds.length > 0) count += 1;
   }
@@ -191,9 +191,9 @@ export function GraphLensBar({
 
       {showDrawer && (
         <section className="lens-drawer" aria-label="فیلترها و لنزهای گراف">
-          {viewMode === "notes" && (
+          {viewMode !== "chunks" && (
             <>
-              <div className="lens-group">
+              {viewMode === "notes" && <div className="lens-group">
                 <span className="lens-heading">وضعیت پیوندها</span>
                 <div className="lens-chips">
                   {STATUS_OPTIONS.map((opt) => (
@@ -207,7 +207,7 @@ export function GraphLensBar({
                     </button>
                   ))}
                 </div>
-              </div>
+              </div>}
 
               <div className="lens-group">
                 <div className="lens-heading-row">
