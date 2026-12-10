@@ -29,6 +29,13 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 
+class AccessSession(Base):
+    __tablename__ = "access_sessions"
+
+    token_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
 class Node(Base):
     """Core entry in the graph (notes in Phase 1, extensible to other types later)."""
 

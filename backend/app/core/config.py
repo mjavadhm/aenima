@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -30,7 +31,9 @@ class Settings(BaseSettings):
     chunk_to_chunk_floor: float = 0.72
     chunk_to_chunk_top_k: int = 8
     max_suggested_edges_per_pair: int = 2
-    cors_origins: str = "http://localhost:5173,https://aenima.room237.site"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,https://aenima.room237.site"
+    aenima_access_password: SecretStr = SecretStr("")
+    auth_cookie_secure: bool = True
 
     model_config = SettingsConfigDict(
         env_file=(

@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.db.base import get_db
@@ -11,6 +12,8 @@ from app.services.embeddings import EmbeddingError
 from app.services.jalali import get_jalali_period, gregorian_to_jalali, jalali_to_gregorian
 from app.services.search_service import compute_semantic_scores, rank_search_results
 from app.services.timeline_service import build_timeline
+
+pytestmark = pytest.mark.usefixtures("authenticated_api")
 
 
 def _make_note(

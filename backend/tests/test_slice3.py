@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.db.base import get_db
@@ -14,6 +15,8 @@ from app.services.graph_filters import (
     filter_edges_by_taxonomy,
     filter_exception_neighborhood,
 )
+
+pytestmark = pytest.mark.usefixtures("authenticated_api")
 
 
 def _node(days_ago: int = 0, *, is_exception: bool = False, title: str = "نوت") -> Node:

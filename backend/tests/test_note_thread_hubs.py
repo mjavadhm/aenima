@@ -61,7 +61,7 @@ def database(migration_database) -> Engine:
 
 
 @pytest.fixture
-def client(database: Engine, monkeypatch):
+def client(database: Engine, monkeypatch, authenticated_api):
     def database_session():
         with Session(database) as session:
             yield session

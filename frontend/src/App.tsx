@@ -108,7 +108,7 @@ function lensFromGraphQuery(gq: GraphQueryOptions): Omit<GraphFilterState, "focu
   };
 }
 
-export function App() {
+export function App({ onLock, locking }: { onLock: () => void; locking: boolean }) {
   const route = useAppRoute();
   const { viewMode, notesDiscoveryMode, focusNodeId, focusDepth, inspectNodeId, inspectEdgeId } =
     route.graphQuery;
@@ -774,6 +774,9 @@ export function App() {
               <span className="wordmark-title">Ænima</span>
               <span className="wordmark-epigraph">Where is my mind?</span>
             </AppLink>
+            <button type="button" className="ghost-btn desk-lock" onClick={onLock} disabled={locking}>
+              قفل
+            </button>
           </div>
 
           <nav className="desk-tabs" aria-label="بخش‌های میز کار">
@@ -1004,6 +1007,14 @@ export function App() {
           </svg>
           <span>آرشیو</span>
         </AppLink>
+
+        <button type="button" className="bottom-tab-btn" onClick={onLock} disabled={locking}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="10" width="14" height="11" rx="2" />
+            <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+          </svg>
+          <span>قفل</span>
+        </button>
       </nav>
 
       <DimensionManagerModal

@@ -25,6 +25,8 @@ from app.services.discovery import (
 )
 from app.services.embeddings import normalize_vector, split_into_paragraph_chunks
 
+pytestmark = pytest.mark.usefixtures("authenticated_api")
+
 
 def _word_token_counter(text: str) -> int:
     """Deterministic fake token counter: 1 token per whitespace-separated word + 1 per newline."""

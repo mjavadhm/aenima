@@ -47,6 +47,36 @@ body,
   background-color: var(--ink-ground);
 }
 
+.auth-screen {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 1.25rem;
+}
+
+.auth-card {
+  width: min(100%, 23rem);
+  padding: 2rem;
+  border: 1px solid var(--ink-line);
+  border-radius: 1rem;
+  background: var(--ink-well);
+}
+
+.auth-card h1 {
+  text-align: center;
+  font-size: 2.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.auth-card .primary-btn {
+  width: 100%;
+  margin-top: 1rem;
+}
+
+.desk-lock {
+  margin-inline-start: auto;
+}
+
 /* Floating System Notice (only shown on error or pending embeddings) */
 .system-toast {
   position: fixed;
@@ -1953,7 +1983,11 @@ textarea:focus-visible {
     backdrop-filter: blur(14px);
     border-top: 1px solid var(--ink-line);
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .desk-lock {
+    display: none;
   }
 
   .bottom-tab-btn {

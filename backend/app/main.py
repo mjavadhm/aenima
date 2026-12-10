@@ -1,4 +1,4 @@
-from fastapi import Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.base import get_db
 from app.db.models import Concept, Dimension, Edge, Node
-from app.routers import concepts, dashboard, dimensions, edges, graph, hubs, note_import, notes, search
+from app.routers import auth, concepts, dashboard, dimensions, edges, graph, hubs, note_import, notes, search
 
 settings = get_settings()
 
@@ -24,18 +24,27 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(notes.router)
-app.include_router(hubs.router)
-app.include_router(note_import.router)
-app.include_router(graph.router)
-app.include_router(dimensions.router)
-app.include_router(concepts.router)
-app.include_router(edges.router)
-app.include_router(search.router)
-app.include_router(dashboard.router)
+@app.middleware("http")
+async def prevent_api_caching(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
-@app.get("/api/health")
+private_api = APIRouter(dependencies=[Depends(auth.check_request_origin), Depends(auth.require_session)])
+private_api.include_router(notes.router)
+private_api.include_router(hubs.router)
+private_api.include_router(note_import.router)
+private_api.include_router(graph.router)
+private_api.include_router(dimensions.router)
+private_api.include_router(concepts.router)
+private_api.include_router(edges.router)
+private_api.include_router(search.router)
+private_api.include_router(dashboard.router)
+
+
+@private_api.get("/api/health")
 def health(db: Session = Depends(get_db)) -> dict:
     """Verify PostgreSQL connectivity and return basic entity counts."""
     db.execute(text("SELECT 1"))
@@ -56,3 +65,7 @@ def health(db: Session = Depends(get_db)) -> dict:
         "chunking_model": settings.gemini_chunking_model,
         "counts": counts,
     }
+
+
+app.include_router(auth.router)
+app.include_router(private_api)

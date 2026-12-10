@@ -2,11 +2,14 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.db.base import get_db
 from app.db.models import Concept, Dimension, Edge, Node, NodeEmbedding
 from app.main import app
+
+pytestmark = pytest.mark.usefixtures("authenticated_api")
 
 
 def _make_node(content: str = "متن آزمایشی", title: str | None = "تیتر") -> Node:
