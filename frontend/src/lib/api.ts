@@ -33,8 +33,12 @@ import type {
 } from "../types";
 import { notifyWorkspaceChanged } from "./tabSync";
 
+const SESSION_URL = "/api/auth/session";
+export const SESSION_EXPIRED_EVENT = "aenima:session-expired";
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
+    cache: "no-store",
     headers: {
       "Content-Type": "application/json",
       ...init?.headers,
@@ -43,6 +47,9 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
+    if (response.status === 401 && url !== SESSION_URL) {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    }
     let message = `درخواست با کد ${response.status} ناموفق بود.`;
     try {
       const body = (await response.json()) as { detail?: string | { msg: string }[] };
@@ -62,6 +69,18 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   return (await response.json()) as T;
+}
+
+export function fetchSession(signal: AbortSignal): Promise<{ expires_in: number | null }> {
+  return requestJson(SESSION_URL, { signal });
+}
+
+export function unlockWorkspace(password: string): Promise<{ expires_in: number }> {
+  return requestJson(SESSION_URL, { method: "POST", body: JSON.stringify({ password }) });
+}
+
+export function lockWorkspace(): Promise<void> {
+  return requestJson(SESSION_URL, { method: "DELETE" });
 }
 
 export function fetchHealth(): Promise<HealthResponse> {
