@@ -172,8 +172,13 @@ export function SearchPanel({
 
       {!response && !loading && !error && (
         <p className="empty-copy">
-          جستجوی ترکیبی هم واژه‌های متن و مفاهیم را با <code>pg_trgm</code> می‌گردد و هم بخش‌های
-          هم‌معنیِ نوشته‌ها را با بردار معنایی پیدا می‌کند.
+          جستجوی ترکیبی واژه‌های متن و مفاهیم را با <code>pg_trgm</code> می‌گردد و جستجوی معنایی
+          روی <strong>بسته‌های هسته‌ای (Core Bundles)</strong> انجام می‌شود (نوشته‌های بدون بستهٔ هسته‌ای فقط در جستجوی واژگانی پیدا می‌شوند).
+        </p>
+      )}
+      {(mode === "semantic" || mode === "hybrid") && response && (
+        <p className="lens-muted-copy">
+          نکته: بخش معنایی فقط میان نوشته‌های دارای بستهٔ هسته‌ای (Core Bundle) جستجو می‌کند.
         </p>
       )}
 

@@ -14,7 +14,6 @@ import { TimelinePanel } from "./components/TimelinePanel";
 import {
   fetchConcepts,
   fetchDimensions,
-  fetchEdgeDetail,
   fetchGraph,
   fetchHealth,
   fetchNoteDetail,
@@ -25,7 +24,6 @@ import {
   type DeskTab,
   type GraphQueryOptions,
   buildArchiveHref,
-  buildEdgeHref,
   buildGraphHref,
   buildNoteHref,
   goBackOr,
@@ -37,8 +35,6 @@ import { projectSharedGraph } from "./lib/sharedGraph";
 import type {
   ConceptItem,
   DimensionItem,
-  DiscoveryMode,
-  EdgeDetailItem,
   GraphFilterState,
   GraphNode,
   GraphResponse,
@@ -63,14 +59,12 @@ function noteToGraphNode(note: NoteItem): GraphNode {
     impact: note.impact,
     is_exception: note.is_exception,
     has_embedding: note.has_embedding,
-    uses_legacy_discovery: note.uses_legacy_discovery,
     embedding_chunk_count: note.embedding_chunk_count,
     created_at: note.created_at,
   };
 }
 
 const DEFAULT_FILTERS: GraphFilterState = {
-  status: "all",
   dimensionIds: [],
   conceptIds: [],
   filterLogic: "or",
@@ -84,8 +78,7 @@ const DEFAULT_FILTERS: GraphFilterState = {
 
 function hasUrlLensParams(gq: GraphQueryOptions): boolean {
   return Boolean(
-    (gq.status && gq.status !== "all") ||
-      (gq.dimensionIds && gq.dimensionIds.length > 0) ||
+    (gq.dimensionIds && gq.dimensionIds.length > 0) ||
       (gq.conceptIds && gq.conceptIds.length > 0) ||
       gq.filterLogic === "and" ||
       gq.fromOccurred ||
@@ -97,7 +90,6 @@ function hasUrlLensParams(gq: GraphQueryOptions): boolean {
 
 function lensFromGraphQuery(gq: GraphQueryOptions): Omit<GraphFilterState, "focusNodeId" | "focusDepth"> {
   return {
-    status: gq.status ?? "all",
     dimensionIds: gq.dimensionIds ?? [],
     conceptIds: gq.conceptIds ?? [],
     filterLogic: gq.filterLogic ?? "or",
@@ -110,9 +102,7 @@ function lensFromGraphQuery(gq: GraphQueryOptions): Omit<GraphFilterState, "focu
 
 export function App() {
   const route = useAppRoute();
-  const { viewMode, notesDiscoveryMode, focusNodeId, focusDepth, inspectNodeId, inspectEdgeId } =
-    route.graphQuery;
-  const isConceptGraph = viewMode === "hubs" || viewMode === "shared";
+  const { viewMode, focusNodeId, focusDepth, inspectNodeId, inspectEdgeId } = route.graphQuery;
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [notes, setNotes] = useState<NoteItem[]>([]);
@@ -123,10 +113,7 @@ export function App() {
     edges: [],
     meta: { total_nodes: 0, embedded_nodes: 0, missing_embeddings: 0 },
   });
-  const [minSimilarity, setMinSimilarity] = useState(() => (
-    isConceptGraph ? 0.60 : viewMode === "chunks" ? 0.74 : 0.75
-  ));
-  const discoveryMode: DiscoveryMode = viewMode === "chunks" ? "chunk_to_chunk" : notesDiscoveryMode;
+  const [minSimilarity, setMinSimilarity] = useState(0.60);
   const [lensFilters, setLensFilters] = useState<Omit<GraphFilterState, "focusNodeId" | "focusDepth">>(
     () => lensFromGraphQuery(route.graphQuery)
   );
@@ -136,7 +123,6 @@ export function App() {
   const [importOpen, setImportOpen] = useState(false);
 
   const [standaloneNoteDetail, setStandaloneNoteDetail] = useState<NoteDetailItem | null>(null);
-  const [standaloneEdgeDetail, setStandaloneEdgeDetail] = useState<EdgeDetailItem | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
@@ -148,9 +134,9 @@ export function App() {
   useEffect(() => {
     if (prevViewModeRef.current !== viewMode) {
       prevViewModeRef.current = viewMode;
-      setMinSimilarity(isConceptGraph ? 0.60 : viewMode === "chunks" ? 0.74 : 0.75);
+      setMinSimilarity(0.60);
     }
-  }, [viewMode, isConceptGraph]);
+  }, [viewMode]);
 
   // Apply URL lens query params when arriving on a deep-linked Graph URL (e.g. from Timeline/Concepts)
   const hadUrlLensRef = useRef(hasUrlLensParams(route.graphQuery));
@@ -201,7 +187,7 @@ export function App() {
       const [healthData, notesData, graphData, dimsData, conceptsData] = await Promise.all([
         fetchHealth(),
         fetchNotes(false),
-        fetchGraph(0.72, viewMode, discoveryMode, effectiveFilters),
+        fetchGraph(viewMode, effectiveFilters),
         fetchDimensions(),
         fetchConcepts(),
       ]);
@@ -230,7 +216,7 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, [viewMode, discoveryMode, effectiveFilters]);
+  }, [viewMode, effectiveFilters]);
 
   useEffect(() => {
     void loadWorkspace();
@@ -243,7 +229,7 @@ export function App() {
     });
   }, [loadWorkspace]);
 
-  // Dedicated fetch when opening /notes/:id or /edges/:id directly in a new tab
+  // Dedicated fetch when opening /notes/:id directly in a new tab
   useEffect(() => {
     let cancelled = false;
     if (route.page === "note" && route.noteId) {
@@ -253,7 +239,6 @@ export function App() {
         .then((detail) => {
           if (!cancelled) {
             setStandaloneNoteDetail(detail);
-            setStandaloneEdgeDetail(null);
             setDetailError(null);
           }
         })
@@ -266,29 +251,8 @@ export function App() {
         .finally(() => {
           if (!cancelled) setDetailLoading(false);
         });
-    } else if (route.page === "edge" && route.edgeId) {
-      setDetailError(null);
-      setDetailLoading(true);
-      void fetchEdgeDetail(route.edgeId)
-        .then((detail) => {
-          if (!cancelled) {
-            setStandaloneEdgeDetail(detail);
-            setStandaloneNoteDetail(null);
-            setDetailError(null);
-          }
-        })
-        .catch((err: unknown) => {
-          if (!cancelled) {
-            setStandaloneEdgeDetail(null);
-            setDetailError(err instanceof Error ? err.message : "این پیوند پیدا نشد یا حذف شده است.");
-          }
-        })
-        .finally(() => {
-          if (!cancelled) setDetailLoading(false);
-        });
     } else {
       setStandaloneNoteDetail(null);
-      setStandaloneEdgeDetail(null);
       setDetailError(null);
       setDetailLoading(false);
     }
@@ -296,7 +260,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [route.page, route.noteId, route.edgeId, workspaceRevision]);
+  }, [route.page, route.noteId, workspaceRevision]);
 
   const nodeMap = useMemo(() => {
     const map = new Map<string, GraphNode>();
@@ -309,28 +273,10 @@ export function App() {
     if (standaloneNoteDetail) {
       map.set(standaloneNoteDetail.id, noteToGraphNode(standaloneNoteDetail));
     }
-    if (standaloneEdgeDetail) {
-      map.set(standaloneEdgeDetail.source_node.id, standaloneEdgeDetail.source_node);
-      map.set(standaloneEdgeDetail.target_node.id, standaloneEdgeDetail.target_node);
-    }
     return map;
-  }, [notes, graph.nodes, standaloneNoteDetail, standaloneEdgeDetail]);
+  }, [notes, graph.nodes, standaloneNoteDetail]);
 
-  const archiveNodes = useMemo(() => notes.map(noteToGraphNode), [notes]);
-
-  const visibleEdges = useMemo(
-    () =>
-      graph.edges.filter((edge) =>
-        isConceptGraph
-          ? true
-          : viewMode === "chunks"
-          ? edge.discovery_mode === "chunk_to_chunk" && (edge.similarity ?? 0) >= minSimilarity
-          : edge.status === "accepted" ||
-            ((edge.discovery_mode ?? "whole") === discoveryMode &&
-              (edge.similarity ?? 0) >= minSimilarity)
-      ),
-    [graph.edges, isConceptGraph, viewMode, discoveryMode, minSimilarity]
-  );
+  const visibleEdges = graph.edges;
 
   const selectedNodeId =
     route.page === "note"
@@ -339,12 +285,7 @@ export function App() {
         ? inspectNodeId
         : null;
 
-  const selectedEdgeId =
-    route.page === "edge"
-      ? route.edgeId
-      : route.page === "graph"
-        ? inspectEdgeId
-        : null;
+  const selectedEdgeId = route.page === "graph" ? inspectEdgeId : null;
 
   const selectedNode = useMemo(() => {
     if (!selectedNodeId) return null;
@@ -356,15 +297,8 @@ export function App() {
 
   const selectedEdge = useMemo(() => {
     if (!selectedEdgeId) return null;
-    if (route.page === "edge" && standaloneEdgeDetail?.edge.id === selectedEdgeId) {
-      return standaloneEdgeDetail.edge;
-    }
-    return (
-      visibleEdges.find((edge) => edge.id === selectedEdgeId) ??
-      graph.edges.find((edge) => edge.id === selectedEdgeId) ??
-      null
-    );
-  }, [selectedEdgeId, route.page, standaloneEdgeDetail, visibleEdges, graph.edges]);
+    return visibleEdges.find((edge) => edge.id === selectedEdgeId) ?? null;
+  }, [selectedEdgeId, visibleEdges]);
 
   // Keep browser tab titles descriptive for easy multitasking across open tabs
   useEffect(() => {
@@ -389,15 +323,11 @@ export function App() {
     } else if (route.page === "note") {
       const label = selectedNode?.title || selectedNode?.label || "نوشته";
       title = `${label} · Ænima`;
-    } else if (route.page === "edge") {
-      title = "بررسی پیوند · Ænima";
     } else if (inspectNodeId && selectedNode) {
-      const label = selectedNode.parent_title || selectedNode.title || selectedNode.label;
+      const label = selectedNode.title || selectedNode.label;
       title = `${label} · گراف · Ænima`;
     } else if (inspectEdgeId) {
       title = "بررسی پیوند · گراف · Ænima";
-    } else if (viewMode === "chunks") {
-      title = "تکه‌ها · گراف · Ænima";
     } else {
       title = "گراف · Ænima";
     }
@@ -411,25 +341,7 @@ export function App() {
     inspectNodeId,
     inspectEdgeId,
     selectedNode,
-    viewMode,
   ]);
-
-  const handleChangeDiscoveryMode = useCallback(
-    (mode: DiscoveryMode) => {
-      if (mode === "chunk_to_chunk") return;
-      setMinSimilarity(0.75);
-      navigateTo(
-        buildGraphHref({
-          ...route.graphQuery,
-          viewMode: "notes",
-          notesDiscoveryMode: mode,
-          inspectEdgeId: null,
-        }),
-        { replace: true }
-      );
-    },
-    [route.graphQuery]
-  );
 
   const handleChangeViewMode = useCallback(
     (nextView: GraphViewMode) => {
@@ -437,7 +349,6 @@ export function App() {
         buildGraphHref({
           ...route.graphQuery,
           viewMode: nextView,
-          notesDiscoveryMode,
           focusNodeId: null,
           focusDepth: 1,
           inspectNodeId: null,
@@ -445,13 +356,12 @@ export function App() {
         })
       );
     },
-    [route.graphQuery, notesDiscoveryMode]
+    [route.graphQuery]
   );
 
   const handleChangeFilters = useCallback(
     (next: GraphFilterState) => {
       const nextLens = {
-        status: next.status,
         dimensionIds: next.dimensionIds,
         conceptIds: next.conceptIds,
         filterLogic: next.filterLogic,
@@ -503,24 +413,16 @@ export function App() {
         );
         return;
       }
-      if (route.page === "graph" || (isConceptGraph && graph.edges.some((edge) => edge.id === id))) {
-        navigateTo(
-          buildGraphHref({ ...route.graphQuery, inspectNodeId: null, inspectEdgeId: id })
-        );
-      } else {
-        navigateTo(buildEdgeHref(id));
-      }
+      navigateTo(
+        buildGraphHref({ ...route.graphQuery, inspectNodeId: null, inspectEdgeId: id })
+      );
     },
-    [route.page, route.graphQuery, isConceptGraph, graph.edges]
+    [route.page, route.graphQuery]
   );
 
   const handleCloseInspector = useCallback(() => {
     if (route.page === "note") {
       goBackOr(buildArchiveHref(route.archiveExceptionOnly));
-      return;
-    }
-    if (route.page === "edge") {
-      goBackOr(buildGraphHref(route.graphQuery));
       return;
     }
     if (route.fromApp && (inspectNodeId || inspectEdgeId)) {
@@ -557,10 +459,6 @@ export function App() {
     [loadWorkspace]
   );
 
-  const handleDimensionCreated = useCallback((dimension: DimensionItem) => {
-    setDimensions((prev) => [...prev, dimension]);
-  }, []);
-
   const handleToggleFocus = useCallback(
     (nodeId: string) => {
       const isSame = route.page === "graph" && focusNodeId === nodeId;
@@ -568,7 +466,6 @@ export function App() {
         buildGraphHref({
           ...route.graphQuery,
           viewMode,
-          notesDiscoveryMode,
           focusNodeId: isSame ? null : nodeId,
           focusDepth: 1,
           inspectNodeId: null,
@@ -576,12 +473,11 @@ export function App() {
         })
       );
     },
-    [route.page, route.graphQuery, focusNodeId, viewMode, notesDiscoveryMode]
+    [route.page, route.graphQuery, focusNodeId, viewMode]
   );
 
   const handleResetLenses = useCallback(() => {
     const cleanLens = {
-      status: DEFAULT_FILTERS.status,
       dimensionIds: DEFAULT_FILTERS.dimensionIds,
       conceptIds: DEFAULT_FILTERS.conceptIds,
       filterLogic: DEFAULT_FILTERS.filterLogic,
@@ -595,7 +491,6 @@ export function App() {
       navigateTo(
         buildGraphHref({
           viewMode,
-          notesDiscoveryMode,
           focusNodeId,
           focusDepth,
           inspectNodeId,
@@ -607,7 +502,6 @@ export function App() {
   }, [
     route.page,
     viewMode,
-    notesDiscoveryMode,
     focusNodeId,
     focusDepth,
     inspectNodeId,
@@ -623,7 +517,7 @@ export function App() {
   }, [effectiveFilters.focusNodeId, graph.nodes, notes]);
 
   const isConnected = health?.status === "ok" && health.database === "connected";
-  const isStandaloneDetailPage = route.page === "note" || route.page === "edge";
+  const isStandaloneDetailPage = route.page === "note";
   const isInspecting = Boolean(selectedNode || selectedEdge) || isStandaloneDetailPage;
   const hasSystemNotice = Boolean(error) || (!loading && !isConnected);
 
@@ -639,19 +533,15 @@ export function App() {
         ? "concepts"
         : lastDeskTab;
 
-  const inspectorEdges =
-    route.page === "note" && standaloneNoteDetail ? standaloneNoteDetail.edges : visibleEdges;
-
   const activeGraphHref = buildGraphHref({
     ...lensFilters,
     viewMode,
-    notesDiscoveryMode,
     focusNodeId,
     focusDepth,
   });
 
   const renderInspector = () => {
-    if (route.page === "graph" && isConceptGraph) {
+    if (route.page === "graph") {
       return (
         <HubInspector
           key={selectedEdge?.id ?? selectedNode?.id}
@@ -703,50 +593,24 @@ export function App() {
       }
     }
 
-    const standaloneGraphHref = selectedEdge
+    const standaloneGraphHref = selectedNode
       ? buildGraphHref({
-          viewMode: selectedEdge.discovery_mode === "chunk_to_chunk" ? "chunks" : "notes",
-          notesDiscoveryMode,
-          inspectEdgeId: selectedEdge.id,
+          viewMode: "hubs",
+          inspectNodeId: selectedNode.id,
         })
-      : selectedNode
-        ? buildGraphHref({
-            viewMode: selectedNode.chunk_id != null ? "chunks" : "hubs",
-            notesDiscoveryMode,
-            inspectNodeId: selectedNode.id,
-          })
-        : "/";
+      : "/";
 
-    const newTabHref = selectedEdge
-      ? buildEdgeHref(selectedEdge.id)
-      : selectedNode
-        ? selectedNode.chunk_id != null
-          ? buildGraphHref({
-              viewMode: "chunks",
-              inspectNodeId: selectedNode.id,
-            })
-          : buildNoteHref(selectedNode.note_id ?? selectedNode.id)
-        : undefined;
+    const newTabHref = selectedNode ? buildNoteHref(selectedNode.note_id ?? selectedNode.id) : undefined;
 
     return (
       <InspectorPanel
         selectedNode={selectedNode}
-        selectedEdge={selectedEdge}
-        allNodes={viewMode === "chunks" ? graph.nodes : archiveNodes}
-        nodeMap={nodeMap}
-        edges={inspectorEdges}
-        dimensions={dimensions}
         concepts={concepts}
         isStandalone={isStandaloneDetailPage}
         standaloneGraphHref={standaloneGraphHref}
         newTabHref={newTabHref}
-        onSelectNode={(id) => handleSelectNode(id)}
-        onSelectEdge={(id) => handleSelectEdge(id)}
-        onDimensionCreated={handleDimensionCreated}
         onRefresh={loadWorkspace}
-        isFocused={Boolean(
-          selectedNode && route.page === "graph" && focusNodeId === selectedNode.id
-        )}
+        isFocused={false}
         onToggleFocus={handleToggleFocus}
         onClose={handleCloseInspector}
       />
@@ -907,11 +771,9 @@ export function App() {
             edges={graph.edges}
             totalArchiveNodes={graph.meta.total_nodes}
             viewMode={viewMode}
-            discoveryMode={discoveryMode}
             minSimilarity={minSimilarity}
             onChangeMinSimilarity={setMinSimilarity}
             onChangeViewMode={handleChangeViewMode}
-            onChangeDiscoveryMode={handleChangeDiscoveryMode}
             filters={effectiveFilters}
             dimensions={dimensions}
             concepts={concepts}
@@ -942,7 +804,7 @@ export function App() {
       <nav className="bottom-nav" aria-label="ناوبری اصلی موبایل">
         <AppLink
           to={activeGraphHref}
-          className={`bottom-tab-btn ${route.page === "graph" || route.page === "edge" ? "is-active" : ""}`}
+          className={`bottom-tab-btn ${route.page === "graph" ? "is-active" : ""}`}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="6" cy="7" r="2.5" />

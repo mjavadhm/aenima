@@ -22,14 +22,6 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = ""
     llm_timeout_seconds: float = 45.0
-    similarity_base_floor: float = 0.55
-    similarity_top_k: int = 15
-    axis_dedup_threshold: float = 0.78
-    axis_whole_floor: float = 0.74
-    axis_chunk_floor: float = 0.74
-    chunk_to_chunk_floor: float = 0.72
-    chunk_to_chunk_top_k: int = 8
-    max_suggested_edges_per_pair: int = 2
     cors_origins: str = "http://localhost:5173,https://aenima.room237.site"
 
     model_config = SettingsConfigDict(

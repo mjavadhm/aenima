@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
-from app.db.models import Concept, Dimension, Edge, Node
+from app.db.models import Concept, Dimension, Node, NoteThreadLink
 from app.schemas import (
     PrecisionType,
     TimelineBreakdownItem,
@@ -14,9 +14,8 @@ from app.schemas import (
     TimelineResponse,
     TimelineSummaryOut,
 )
-from app.services.edge_presenter import build_text_label
-from app.services.graph_filters import _as_utc
-from app.services.jalali import get_jalali_period
+from app.services.jalali import as_utc, get_jalali_period
+from app.services.note_presenter import build_text_label
 
 
 def _build_excerpt(content: str, limit: int = 140) -> str:
@@ -26,7 +25,7 @@ def _build_excerpt(content: str, limit: int = 140) -> str:
 
 def build_timeline(
     nodes: Sequence[Node],
-    edges: Sequence[Edge],
+    links: Sequence[NoteThreadLink],
     dimensions_by_id: dict[int, Dimension],
     concepts_by_id: dict[UUID, Concept],
     *,
@@ -37,13 +36,13 @@ def build_timeline(
     concept_id: UUID | None = None,
     exception_only: bool = False,
 ) -> TimelineResponse:
-    """Aggregate notes, exception moments, and accepted edges exclusively by occurred_at."""
-    from_utc = _as_utc(from_occurred) if from_occurred is not None else None
-    to_utc = _as_utc(to_occurred) if to_occurred is not None else None
+    """Aggregate notes, exception moments, and note-thread concept links by occurred_at."""
+    from_utc = as_utc(from_occurred) if from_occurred is not None else None
+    to_utc = as_utc(to_occurred) if to_occurred is not None else None
 
     window_nodes: list[Node] = []
     for node in nodes:
-        occ = _as_utc(node.occurred_at)
+        occ = as_utc(node.occurred_at)
         if from_utc is not None and occ < from_utc:
             continue
         if to_utc is not None and occ > to_utc:
@@ -52,30 +51,25 @@ def build_timeline(
 
     window_node_map: dict[UUID, Node] = {node.id: node for node in window_nodes}
 
-    # Only accepted edges contribute to emotional/conceptual pattern trends.
-    accepted_edges: list[Edge] = []
-    for edge in edges:
-        if edge.status != "accepted":
+    active_links: list[NoteThreadLink] = []
+    for link in links:
+        note = window_node_map.get(link.note_id)
+        if note is None:
             continue
-        if edge.source_id not in window_node_map or edge.target_id not in window_node_map:
+        concept = concepts_by_id.get(link.concept_id)
+        if concept is None:
             continue
-        if dimension_id is not None and edge.dimension_id != dimension_id:
+        if dimension_id is not None and concept.dimension_id != dimension_id:
             continue
-        if concept_id is not None and edge.concept_id != concept_id:
+        if concept_id is not None and link.concept_id != concept_id:
             continue
-        if exception_only and not (
-            window_node_map[edge.source_id].is_exception
-            or window_node_map[edge.target_id].is_exception
-        ):
+        if exception_only and not note.is_exception:
             continue
-        accepted_edges.append(edge)
+        active_links.append(link)
 
     has_taxonomy_filter = dimension_id is not None or concept_id is not None
-    active_node_ids: set[UUID] = set()
     if has_taxonomy_filter:
-        for edge in accepted_edges:
-            active_node_ids.add(edge.source_id)
-            active_node_ids.add(edge.target_id)
+        active_node_ids = {link.note_id for link in active_links}
         filtered_nodes = [
             node
             for node in window_nodes
@@ -89,7 +83,7 @@ def build_timeline(
     period_meta = {}
     note_counts: dict[str, int] = defaultdict(int)
     exc_counts: dict[str, int] = defaultdict(int)
-    edge_counts: dict[str, int] = defaultdict(int)
+    link_counts: dict[str, int] = defaultdict(int)
     dim_bucket_counts: dict[str, dict[int, int]] = defaultdict(lambda: defaultdict(int))
     concept_bucket_counts: dict[str, dict[UUID, int]] = defaultdict(lambda: defaultdict(int))
 
@@ -104,30 +98,21 @@ def build_timeline(
     concept_exc_nodes: dict[UUID, set[UUID]] = defaultdict(set)
     node_concepts: dict[UUID, set[str]] = defaultdict(set)
 
-    for edge in accepted_edges:
-        src = window_node_map[edge.source_id]
-        dst = window_node_map[edge.target_id]
-        # Anchor each edge to the latest occurred_at of its pair to avoid double-counting.
-        anchor_ts = max(_as_utc(src.occurred_at), _as_utc(dst.occurred_at))
-        period = get_jalali_period(anchor_ts, granularity)
+    for link in active_links:
+        note = window_node_map[link.note_id]
+        concept = concepts_by_id[link.concept_id]
+        period = get_jalali_period(note.occurred_at, granularity)
         period_meta[period.key] = period
-        edge_counts[period.key] += 1
+        link_counts[period.key] += 1
 
-        if edge.dimension_id is not None:
-            dim_bucket_counts[period.key][edge.dimension_id] += 1
+        if concept.dimension_id is not None:
+            dim_bucket_counts[period.key][concept.dimension_id] += 1
 
-        if edge.concept_id is not None:
-            concept_bucket_counts[period.key][edge.concept_id] += 1
-            concept_totals[edge.concept_id] += 1
-            if src.is_exception:
-                concept_exc_nodes[edge.concept_id].add(src.id)
-            if dst.is_exception:
-                concept_exc_nodes[edge.concept_id].add(dst.id)
-
-            c_obj = concepts_by_id.get(edge.concept_id)
-            if c_obj is not None:
-                node_concepts[src.id].add(c_obj.name)
-                node_concepts[dst.id].add(c_obj.name)
+        concept_bucket_counts[period.key][concept.id] += 1
+        concept_totals[concept.id] += 1
+        if note.is_exception:
+            concept_exc_nodes[concept.id].add(note.id)
+        node_concepts[note.id].add(concept.name)
 
     sorted_periods = sorted(period_meta.values(), key=lambda p: p.sort_value)
     buckets: list[TimelineBucketOut] = []
@@ -168,7 +153,7 @@ def build_timeline(
                 end_at=period.end_at,
                 note_count=note_counts[period.key],
                 exception_count=exc_counts[period.key],
-                accepted_edge_count=edge_counts[period.key],
+                accepted_edge_count=link_counts[period.key],
                 dimensions=dims_list,
                 concepts=concepts_list,
             )
@@ -194,7 +179,7 @@ def build_timeline(
 
     exc_note_items = sorted(
         (node for node in filtered_nodes if node.is_exception),
-        key=lambda n: (_as_utc(n.occurred_at), _as_utc(n.created_at)),
+        key=lambda n: (as_utc(n.occurred_at), as_utc(n.created_at)),
         reverse=True,
     )
     exception_notes = [
@@ -214,7 +199,7 @@ def build_timeline(
     summary = TimelineSummaryOut(
         total_notes=len(filtered_nodes),
         exception_notes=len(exception_notes),
-        accepted_edges=len(accepted_edges),
+        accepted_edges=len(active_links),
         active_concepts=len(top_concepts),
         granularity=granularity,
     )

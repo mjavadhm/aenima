@@ -5,6 +5,16 @@ function witness(edge: GraphEdge): ThreadWitness {
   return { spans: edge.evidence.spans ?? [], needsReview: edge.evidence.needs_review ?? false };
 }
 
+function stableConceptColor(conceptId: string, dimensionColor: string | null): string {
+  if (dimensionColor) return dimensionColor;
+  let hash = 2166136261;
+  for (let i = 0; i < conceptId.length; i += 1) {
+    hash ^= conceptId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return CONSTELLATION_PALETTE[(hash >>> 0) % CONSTELLATION_PALETTE.length];
+}
+
 export function projectSharedGraph(
   graph: GraphResponse,
   { hideIsolated, focusNodeId, focusDepth }: Pick<GraphFilterState, "hideIsolated" | "focusNodeId" | "focusDepth">
@@ -24,11 +34,12 @@ export function projectSharedGraph(
   const edges: GraphEdge[] = [];
   const sharedMemberships = [...memberships].filter(([, links]) => links.size >= 2)
     .sort(([left], [right]) => left.localeCompare(right));
-  for (const [colorIndex, [conceptId, links]] of sharedMemberships.entries()) {
+  for (const [conceptId, links] of sharedMemberships) {
     const members = [...links.values()].sort(
       (left, right) => left.source_id.localeCompare(right.source_id),
     );
-    const color = CONSTELLATION_PALETTE[colorIndex % CONSTELLATION_PALETTE.length];
+    const dimColor = members.find((item) => item.dimension_color)?.dimension_color ?? null;
+    const color = stableConceptColor(conceptId, dimColor);
     for (const [index, left] of members.entries()) {
       for (let next = index + 1; next < members.length; next += 1) {
         const right = members[next];

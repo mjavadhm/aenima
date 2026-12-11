@@ -4,13 +4,13 @@ from uuid import UUID
 
 import numpy as np
 
-from app.db.models import Node, NodeEmbedding
+from app.db.models import Node
 from app.schemas import (
     SearchMatchedChunkOut,
     SearchMode,
     SearchResultItemOut,
 )
-from app.services.edge_presenter import serialize_note_graph_node
+from app.services.note_presenter import serialize_note_graph_node
 
 SEMANTIC_SEARCH_FLOOR = 0.42
 TRGM_SIMILARITY_FLOOR = 0.18
@@ -107,53 +107,6 @@ def score_lexical_match(
         score = max(score, min(0.85, float(db_trgm_score)))
 
     return min(1.0, round(score, 4)), matched_fields
-
-
-def compute_semantic_scores(
-    query_vector: list[float],
-    embeddings: Sequence[NodeEmbedding],
-    allowed_node_ids: set[UUID],
-) -> tuple[dict[UUID, float], dict[UUID, SearchMatchedChunkOut]]:
-    """Compute per-node max cosine similarity and best matching LLM chunk against query vector."""
-    if not query_vector or not embeddings or not allowed_node_ids:
-        return {}, {}
-
-    q_arr = np.asarray(query_vector, dtype=np.float32)
-    q_norm = float(np.linalg.norm(q_arr))
-    if q_norm == 0.0:
-        return {}, {}
-    q_unit = q_arr / q_norm
-
-    best_score: dict[UUID, float] = {}
-    best_chunk_score: dict[UUID, float] = {}
-    best_chunk: dict[UUID, SearchMatchedChunkOut] = {}
-
-    for emb in embeddings:
-        if emb.node_id not in allowed_node_ids or len(emb.vector) != len(q_unit):
-            continue
-        vec = np.asarray(emb.vector, dtype=np.float32)
-        v_norm = float(np.linalg.norm(vec))
-        if v_norm == 0.0:
-            continue
-        sim = float(np.dot(q_unit, vec / v_norm))
-        sim = max(0.0, min(1.0, sim))
-
-        if sim > best_score.get(emb.node_id, -1.0):
-            best_score[emb.node_id] = sim
-
-        if emb.kind == "llm_chunk" and emb.chunk_text:
-            if sim > best_chunk_score.get(emb.node_id, -1.0):
-                best_chunk_score[emb.node_id] = sim
-                best_chunk[emb.node_id] = SearchMatchedChunkOut(
-                    chunk_id=int(emb.id),
-                    chunk_index=emb.chunk_index,
-                    start_line=emb.start_line,
-                    end_line=emb.end_line,
-                    text=emb.chunk_text,
-                    similarity=round(sim, 4),
-                )
-
-    return best_score, best_chunk
 
 
 def rank_search_results(

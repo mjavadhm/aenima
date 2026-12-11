@@ -3,7 +3,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
-from app.db.models import Dimension, Edge
+from app.db.models import Concept, Dimension, NoteThreadLink
 from app.schemas import DimensionCreate, DimensionOut, DimensionUpdate
 
 router = APIRouter(prefix="/api/dimensions", tags=["dimensions"])
@@ -11,9 +11,11 @@ router = APIRouter(prefix="/api/dimensions", tags=["dimensions"])
 
 def _get_dimension_edge_counts(db: Session) -> dict[int, int]:
     rows = db.execute(
-        select(Edge.dimension_id, func.count(Edge.id))
-        .where(Edge.status == "accepted", Edge.dimension_id.is_not(None))
-        .group_by(Edge.dimension_id)
+        select(Concept.dimension_id, func.count(NoteThreadLink.note_id))
+        .select_from(NoteThreadLink)
+        .join(Concept, Concept.id == NoteThreadLink.concept_id)
+        .where(Concept.dimension_id.is_not(None))
+        .group_by(Concept.dimension_id)
     ).all()
     return {int(dim_id): int(count) for dim_id, count in rows if dim_id is not None}
 

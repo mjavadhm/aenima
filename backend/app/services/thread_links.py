@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -146,13 +147,30 @@ def attach_bundle(
     refresh_centroid(db, concept)
 
 
-def merge_thread_links(db: Session, source_id: UUID, target_id: UUID) -> None:
-    """Move source links within the concept merge transaction."""
+def merge_thread_links(
+    db: Session,
+    source_id: UUID,
+    target_id: UUID,
+    *,
+    note_ids: Sequence[UUID] | None = None,
+    delete_unmoved: bool = False,
+) -> int:
+    """Move source links to target within the caller's concept transaction."""
+    filters = [NoteThreadLink.concept_id.in_((source_id, target_id))]
+    if note_ids is not None:
+        filters.append(NoteThreadLink.note_id.in_(note_ids))
+
     rows = db.execute(
         select(NoteThreadLink, Node.content_revision, NoteBundle.content_revision)
         .join(Node, Node.id == NoteThreadLink.note_id)
-        .outerjoin(NoteBundle, NoteBundle.id == NoteThreadLink.bundle_id)
-        .where(NoteThreadLink.concept_id.in_((source_id, target_id)))
+        .outerjoin(
+            NoteBundle,
+            and_(
+                NoteBundle.note_id == NoteThreadLink.note_id,
+                NoteBundle.id == NoteThreadLink.bundle_id,
+            ),
+        )
+        .where(*filters)
         .order_by(NoteThreadLink.note_id, NoteThreadLink.concept_id)
         .with_for_update(of=NoteThreadLink)
     ).all()
@@ -175,10 +193,11 @@ def merge_thread_links(db: Session, source_id: UUID, target_id: UUID) -> None:
         elif is_current and not target[1]:
             db.delete(target[0])
             links_to_move.append(link)
+        elif delete_unmoved:
+            db.delete(link)
 
-    # Free conflicting keys before reassigning source links. The remaining
-    # source links are removed by the concept's cascading delete.
     db.flush()
     for link in links_to_move:
         link.concept_id = target_id
     db.flush()
+    return len(source_links) if delete_unmoved else len(links_to_move)

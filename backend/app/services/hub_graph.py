@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Concept, Dimension, Node, NoteBundle, NoteThreadLink
 from app.schemas import EdgeSummaryOut, GraphMetaOut, GraphNodeOut, GraphResponse
-from app.services.edge_presenter import serialize_note_graph_node
-from app.services.graph_filters import _as_utc
+from app.services.jalali import as_utc
+from app.services.note_presenter import serialize_note_graph_node
 
 
 def _concept_key(concept_id: UUID) -> str:
@@ -42,16 +42,16 @@ def build_hub_graph(
     focus_node_id: str | None,
     depth: int,
 ) -> GraphResponse:
-    from_utc = _as_utc(from_occurred) if from_occurred is not None else None
-    to_utc = _as_utc(to_occurred) if to_occurred is not None else None
+    from_utc = as_utc(from_occurred) if from_occurred is not None else None
+    to_utc = as_utc(to_occurred) if to_occurred is not None else None
     all_notes = db.scalars(
         select(Node).where(Node.type == "note").order_by(Node.occurred_at.desc(), Node.id)
     ).all()
     notes = {
         note.id: note for note in all_notes if
         (not exception_only or note.is_exception)
-        and (from_utc is None or _as_utc(note.occurred_at) >= from_utc)
-        and (to_utc is None or _as_utc(note.occurred_at) <= to_utc)
+        and (from_utc is None or as_utc(note.occurred_at) >= from_utc)
+        and (to_utc is None or as_utc(note.occurred_at) <= to_utc)
     }
 
     concepts: dict[UUID, tuple[Concept, Dimension | None]] = {}

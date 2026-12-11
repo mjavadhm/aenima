@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
-from app.db.models import Concept, Dimension, Edge, Node
+from app.db.models import Concept, Dimension, Node, NoteThreadLink
 from app.schemas import TimelineGranularity, TimelineResponse
 from app.services.timeline_service import build_timeline
 
@@ -27,13 +27,13 @@ def get_timeline_dashboard(
     nodes = db.scalars(
         select(Node).where(Node.type == "note").order_by(Node.occurred_at.asc())
     ).all()
-    edges = db.scalars(select(Edge).where(Edge.status == "accepted")).all()
+    links = db.scalars(select(NoteThreadLink)).all()
     dimensions = {d.id: d for d in db.scalars(select(Dimension)).all()}
     concepts = {c.id: c for c in db.scalars(select(Concept)).all()}
 
     return build_timeline(
         list(nodes),
-        list(edges),
+        list(links),
         dimensions,
         concepts,
         granularity=granularity,

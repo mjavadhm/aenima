@@ -11,13 +11,9 @@ import type {
   ConceptText,
   ConceptUpdatePayload,
   CreateBundlePayload,
-  CreateEdgePayload,
   CreateNotePayload,
   CreateThreadLinkPayload,
   DimensionItem,
-  DiscoveryMode,
-  EdgeDetailItem,
-  GraphEdge,
   GraphFilterState,
   GraphResponse,
   GraphViewMode,
@@ -33,7 +29,6 @@ import type {
   SearchResponse,
   TimelineGranularity,
   TimelineResponse,
-  UpdateEdgePayload,
   UpdateNotePayload,
 } from "../types";
 import { notifyWorkspaceChanged } from "./tabSync";
@@ -147,10 +142,6 @@ export function deleteThreadLink(noteId: string, conceptId: string): Promise<Not
   return requestJson<NoteBundles>(`/api/notes/${noteId}/thread-links/${conceptId}`, { method: "DELETE" });
 }
 
-export function fetchEdgeDetail(edgeId: string): Promise<EdgeDetailItem> {
-  return requestJson<EdgeDetailItem>(`/api/edges/${edgeId}`);
-}
-
 export async function createNote(payload: CreateNotePayload): Promise<NoteItem> {
   const created = await requestJson<NoteItem>("/api/notes", {
     method: "POST",
@@ -177,29 +168,21 @@ export async function deleteNote(noteId: string): Promise<void> {
 }
 
 export function fetchGraph(
-  minSimilarity = 0.72,
-  viewMode: GraphViewMode = "notes",
-  discoveryMode: DiscoveryMode = "whole_on_axes",
+  viewMode: GraphViewMode = "hubs",
   filters?: Partial<GraphFilterState>
 ): Promise<GraphResponse> {
-  const isChunks = viewMode === "chunks";
   const isShared = viewMode === "shared";
   const params = new URLSearchParams({
-    min_similarity: minSimilarity.toFixed(2),
-    view_mode: isShared ? "hubs" : viewMode,
-    discovery_mode: discoveryMode,
-    status: isChunks ? "suggested" : (filters?.status ?? "all"),
+    view_mode: "hubs",
   });
-  if (!isChunks) {
-    if (filters?.filterLogic) {
-      params.set("filter_logic", filters.filterLogic);
-    }
-    for (const dimId of filters?.dimensionIds ?? []) {
-      params.append("dimension_ids", String(dimId));
-    }
-    for (const conceptId of filters?.conceptIds ?? []) {
-      params.append("concept_ids", conceptId);
-    }
+  if (filters?.filterLogic) {
+    params.set("filter_logic", filters.filterLogic);
+  }
+  for (const dimId of filters?.dimensionIds ?? []) {
+    params.append("dimension_ids", String(dimId));
+  }
+  for (const conceptId of filters?.conceptIds ?? []) {
+    params.append("concept_ids", conceptId);
   }
   if (filters?.fromOccurred) {
     params.set("from_occurred", filters.fromOccurred);
@@ -381,29 +364,4 @@ export function fetchTimeline(options?: {
     params.set("exception_only", "true");
   }
   return requestJson<TimelineResponse>(`/api/dashboard/timeline?${params.toString()}`);
-}
-
-export async function createManualEdge(payload: CreateEdgePayload): Promise<GraphEdge> {
-  const created = await requestJson<GraphEdge>("/api/edges", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-  notifyWorkspaceChanged("edge-created");
-  return created;
-}
-
-export async function updateEdge(edgeId: string, payload: UpdateEdgePayload): Promise<GraphEdge> {
-  const updated = await requestJson<GraphEdge>(`/api/edges/${edgeId}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-  notifyWorkspaceChanged("edge-updated");
-  return updated;
-}
-
-export async function deleteEdge(edgeId: string): Promise<void> {
-  await requestJson<void>(`/api/edges/${edgeId}`, {
-    method: "DELETE",
-  });
-  notifyWorkspaceChanged("edge-deleted");
 }

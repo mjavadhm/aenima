@@ -5,8 +5,6 @@ import type {
   DimensionItem,
   GraphFilterLogic,
   GraphFilterState,
-  GraphStatusFilter,
-  GraphViewMode,
 } from "../types";
 import { AppLink } from "./AppLink";
 import {
@@ -17,7 +15,6 @@ import {
 } from "./JalaliDateFields";
 
 interface GraphLensBarProps {
-  viewMode?: GraphViewMode;
   filters: GraphFilterState;
   dimensions: DimensionItem[];
   concepts: ConceptItem[];
@@ -28,22 +25,12 @@ interface GraphLensBarProps {
   embedded?: boolean;
 }
 
-const STATUS_OPTIONS: Array<{ value: GraphStatusFilter; label: string }> = [
-  { value: "all", label: "همه خط‌ها" },
-  { value: "accepted", label: "فقط معنادار" },
-  { value: "suggested", label: "فقط خام" },
-];
-
 export function countActiveLenses(
   filters: GraphFilterState,
-  viewMode: GraphViewMode = "notes"
 ): number {
   let count = 0;
-  if (viewMode !== "chunks") {
-    if (viewMode === "notes" && filters.status !== "all") count += 1;
-    if (filters.dimensionIds.length > 0) count += 1;
-    if (filters.conceptIds.length > 0) count += 1;
-  }
+  if (filters.dimensionIds.length > 0) count += 1;
+  if (filters.conceptIds.length > 0) count += 1;
   if (filters.fromOccurred || filters.toOccurred) count += 1;
   if (filters.exceptionOnly) count += 1;
   if (filters.hideIsolated) count += 1;
@@ -51,7 +38,6 @@ export function countActiveLenses(
 }
 
 export function GraphLensBar({
-  viewMode = "notes",
   filters,
   dimensions,
   concepts,
@@ -70,7 +56,7 @@ export function GraphLensBar({
     buildJalaliSelection(undefined, "day")
   );
 
-  const activeCount = countActiveLenses(filters, viewMode);
+  const activeCount = countActiveLenses(filters);
 
   const toggleDimension = (dimId: number) => {
     const exists = filters.dimensionIds.includes(dimId);
@@ -191,24 +177,6 @@ export function GraphLensBar({
 
       {showDrawer && (
         <section className="lens-drawer" aria-label="فیلترها و لنزهای گراف">
-          {viewMode !== "chunks" && (
-            <>
-              {viewMode === "notes" && <div className="lens-group">
-                <span className="lens-heading">وضعیت پیوندها</span>
-                <div className="lens-chips">
-                  {STATUS_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      className={`filter-pill ${filters.status === opt.value ? "is-active" : ""}`}
-                      onClick={() => onChangeFilters({ ...filters, status: opt.value })}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>}
-
               <div className="lens-group">
                 <div className="lens-heading-row">
                   <span className="lens-heading">ابعاد ارتباط</span>
@@ -282,12 +250,10 @@ export function GraphLensBar({
                   </div>
                 ) : (
                   <p className="lens-muted-copy">
-                    وقتی روی یک خط معنای تازه بگذاری، مفاهیم اینجا برای فیلتر سریع ظاهر می‌شوند.
+                    وقتی یک نوشته را به حس تازه وصل کنی، مفاهیم اینجا برای فیلتر سریع ظاهر می‌شوند.
                   </p>
                 )}
               </div>
-            </>
-          )}
 
           <div className="lens-group">
             <span className="lens-heading">بازهٔ زمانی وقوع (شمسی)</span>

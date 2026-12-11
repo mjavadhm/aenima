@@ -218,6 +218,7 @@ export function NoteBundlePanel({ noteId, content, concepts, onRefresh }: Props)
       setHighlight([]);
       setRemoving(null);
       setStatus("اتصال برداشته شد.");
+      await onRefresh();
     } catch (failure) {
       setError((failure as Error).message);
     } finally {

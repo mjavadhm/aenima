@@ -8,8 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 PrecisionType = Literal["exact", "day", "month", "year"]
 EdgeOriginType = Literal["ai_suggested", "manual"]
 EdgeStatusType = Literal["suggested", "accepted", "rejected"]
-DiscoveryModeType = Literal["whole", "whole_on_axes", "chunk_to_chunk"]
-GraphViewMode = Literal["notes", "chunks", "hubs"]
+GraphViewMode = Literal["hubs"]
 GraphStatusFilter = Literal["all", "suggested", "accepted"]
 GraphFilterLogic = Literal["or", "and"]
 SearchMode = Literal["lexical", "semantic", "hybrid"]
@@ -189,10 +188,10 @@ class ConceptMergeRequest(BaseModel):
 
 
 class ConceptSplitRequest(BaseModel):
-    """Payload for moving a subset of edges from a concept into a new or existing concept."""
+    """Payload for moving a subset of note links from a concept into a new or existing concept."""
 
     source_concept_id: UUID
-    edge_ids: list[UUID] = Field(..., min_length=1)
+    note_ids: list[UUID] = Field(..., min_length=1)
     target_concept_id: UUID | None = None
     new_name: str | None = Field(default=None, min_length=1, max_length=150)
     dimension_id: int | None = None
@@ -222,21 +221,24 @@ class ConceptEdgeNodeBrief(BaseModel):
     is_exception: bool
 
 
-class ConceptEdgeDetailOut(BaseModel):
-    """Accepted edge belonging to a concept along with both endpoint note briefs."""
+class ConceptNoteLinkOut(BaseModel):
+    """Note link belonging to a concept along with bundle evidence spans."""
 
-    edge: "EdgeSummaryOut"
-    source: ConceptEdgeNodeBrief
-    target: ConceptEdgeNodeBrief
+    note: ConceptEdgeNodeBrief
+    bundle_id: int | None = None
+    spans: list[list[int]] = Field(default_factory=list)
+    origin: str
+    needs_review: bool = False
+    excerpt: str | None = None
 
 
 class ConceptDetailOut(BaseModel):
-    """Full concept profile with connected edges and related exception notes."""
+    """Full concept profile with connected note links and related exception notes."""
 
     concept: ConceptOut
     dimension_name: str | None = None
     dimension_color: str | None = None
-    edges: list[ConceptEdgeDetailOut] = Field(default_factory=list)
+    links: list[ConceptNoteLinkOut] = Field(default_factory=list)
     exception_nodes: list[ConceptEdgeNodeBrief] = Field(default_factory=list)
 
 
@@ -254,43 +256,6 @@ class ConceptSplitOut(BaseModel):
     source: ConceptOut
     target: ConceptOut
     moved_edges: int
-
-
-class EdgeCreate(BaseModel):
-    """Payload for creating a manual connection between two nodes or two chunks."""
-
-    source_id: UUID
-    target_id: UUID
-    source_chunk_id: int | None = None
-    target_chunk_id: int | None = None
-    dimension_id: int | None = None
-    concept_id: UUID | None = None
-    concept_name: str | None = Field(default=None, max_length=150)
-    note: str | None = None
-    intensity: int | None = Field(default=None, ge=1, le=5)
-
-    @field_validator("concept_name", "note")
-    @classmethod
-    def normalize_text_fields(cls, value: str | None) -> str | None:
-        return _strip_optional_text(value)
-
-
-class EdgeUpdate(BaseModel):
-    """Payload for accepting, annotating, or rejecting an edge."""
-
-    status: EdgeStatusType | None = None
-    dimension_id: int | None = None
-    clear_dimension: bool = False
-    concept_id: UUID | None = None
-    concept_name: str | None = Field(default=None, max_length=150)
-    clear_concept: bool = False
-    note: str | None = None
-    intensity: int | None = Field(default=None, ge=1, le=5)
-
-    @field_validator("concept_name", "note")
-    @classmethod
-    def normalize_text_fields(cls, value: str | None) -> str | None:
-        return _strip_optional_text(value)
 
 
 class EdgeSummaryOut(BaseModel):
@@ -321,16 +286,6 @@ class EdgeSummaryOut(BaseModel):
     created_at: datetime
 
 
-class NoteChunkOut(BaseModel):
-    """LLM-extracted cohesive section of a note."""
-
-    id: int
-    chunk_index: int
-    start_line: int | None = None
-    end_line: int | None = None
-    text: str
-
-
 class NoteOut(BaseModel):
     """Serialized note summary for list and creation responses."""
 
@@ -347,15 +302,13 @@ class NoteOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     has_embedding: bool = False
-    uses_legacy_discovery: bool = False
     embedding_chunk_count: int = 0
 
 
 class NoteDetailOut(NoteOut):
-    """Full note details including directly connected edges and extracted chunks."""
+    """Full note metadata for inspector/detail view."""
 
-    edges: list[EdgeSummaryOut] = Field(default_factory=list)
-    chunks: list[NoteChunkOut] = Field(default_factory=list)
+    pass
 
 
 class GraphNodeOut(BaseModel):
@@ -377,7 +330,6 @@ class GraphNodeOut(BaseModel):
     impact: int | None = None
     is_exception: bool
     has_embedding: bool
-    uses_legacy_discovery: bool = False
     embedding_chunk_count: int
     created_at: datetime
 
@@ -398,22 +350,6 @@ class GraphResponse(BaseModel):
     nodes: list[GraphNodeOut]
     edges: list[EdgeSummaryOut]
     meta: GraphMetaOut
-
-
-class EdgeDetailOut(BaseModel):
-    """Single edge payload with both endpoint graph nodes (note or chunk level)."""
-
-    edge: EdgeSummaryOut
-    source_node: GraphNodeOut
-    target_node: GraphNodeOut
-
-
-class SyncEmbeddingsOut(BaseModel):
-    """Result summary for backfilling missing note embeddings."""
-
-    processed: int
-    succeeded: int
-    failed: int
 
 
 class SearchMatchedChunkOut(BaseModel):

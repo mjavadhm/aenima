@@ -1,23 +1,20 @@
 import { useEffect, useState } from "react";
 import type {
   GraphFilterLogic,
-  GraphStatusFilter,
   GraphViewMode,
   SearchMode,
   TimelineGranularity,
 } from "../types";
 
 export type DeskTab = "write" | "archive" | "search" | "timeline" | "dimensions" | "concepts";
-export type AppPage = "graph" | DeskTab | "note" | "edge" | "concept";
+export type AppPage = "graph" | DeskTab | "note" | "concept";
 
 export interface GraphQueryOptions {
   viewMode: GraphViewMode;
-  notesDiscoveryMode: "whole" | "whole_on_axes";
   focusNodeId: string | null;
   focusDepth: 1 | 2;
   inspectNodeId: string | null;
   inspectEdgeId: string | null;
-  status?: GraphStatusFilter;
   dimensionIds?: number[];
   conceptIds?: string[];
   filterLogic?: GraphFilterLogic;
@@ -43,7 +40,6 @@ export interface TimelineQueryOptions {
 export interface AppRoute {
   page: AppPage;
   noteId: string | null;
-  edgeId: string | null;
   conceptId: string | null;
   archiveExceptionOnly: boolean;
   searchQuery: SearchQueryOptions;
@@ -84,18 +80,12 @@ export function parseLocation(
   const params = new URLSearchParams(search);
 
   const view = params.get("view");
-  const viewMode: GraphViewMode = view === "chunks" || view === "notes" || view === "hubs" || view === "shared"
-    ? view
-    : cleanPath === "/" && (params.has("mode") || params.has("edge")) ? "notes" : "hubs";
-  const notesDiscoveryMode = params.get("mode") === "whole" ? "whole" : "whole_on_axes";
+  const viewMode: GraphViewMode = view === "shared" ? "shared" : "hubs";
   const focusNodeId = params.get("focus") || null;
   const focusDepth: 1 | 2 = params.get("depth") === "2" ? 2 : 1;
   const inspectNodeId = params.get("node") || null;
   const inspectEdgeId = params.get("edge") || null;
 
-  const statusParam = params.get("status");
-  const status: GraphStatusFilter =
-    statusParam === "accepted" || statusParam === "suggested" ? statusParam : "all";
   const dimensionIds = parseIntList(params.get("dims"));
   const conceptIds = parseStringList(params.get("concepts"));
   const filterLogic: GraphFilterLogic = params.get("logic") === "and" ? "and" : "or";
@@ -131,12 +121,10 @@ export function parseLocation(
 
   const graphQuery: GraphQueryOptions = {
     viewMode,
-    notesDiscoveryMode,
     focusNodeId,
     focusDepth,
     inspectNodeId,
     inspectEdgeId,
-    status,
     dimensionIds,
     conceptIds,
     filterLogic,
@@ -148,7 +136,6 @@ export function parseLocation(
 
   const baseRoute = {
     noteId: null,
-    edgeId: null,
     conceptId: null,
     archiveExceptionOnly: false,
     searchQuery,
@@ -194,15 +181,6 @@ export function parseLocation(
     };
   }
 
-  const edgeMatch = cleanPath.match(/^\/edges\/([^/]+)$/);
-  if (edgeMatch) {
-    return {
-      ...baseRoute,
-      page: "edge",
-      edgeId: decodeURIComponent(edgeMatch[1]),
-    };
-  }
-
   return {
     ...baseRoute,
     page: "graph",
@@ -211,14 +189,11 @@ export function parseLocation(
 
 export function buildGraphHref(options?: Partial<GraphQueryOptions>): string {
   const params = new URLSearchParams();
-  if (options?.viewMode === "chunks" || options?.viewMode === "notes" || options?.viewMode === "shared") {
-    params.set("view", options.viewMode);
+  if (options?.viewMode === "shared") {
+    params.set("view", "shared");
   }
   if (options?.viewMode === "hubs" && options.inspectEdgeId) {
     params.set("view", "hubs");
-  }
-  if (options?.viewMode === "notes" && options?.notesDiscoveryMode === "whole") {
-    params.set("mode", "whole");
   }
   if (options?.focusNodeId) {
     params.set("focus", options.focusNodeId);
@@ -231,9 +206,6 @@ export function buildGraphHref(options?: Partial<GraphQueryOptions>): string {
   }
   if (options?.inspectEdgeId) {
     params.set("edge", options.inspectEdgeId);
-  }
-  if (options?.status && options.status !== "all") {
-    params.set("status", options.status);
   }
   if (options?.dimensionIds && options.dimensionIds.length > 0) {
     params.set("dims", options.dimensionIds.join(","));
@@ -299,10 +271,6 @@ export function buildTimelineHref(options?: Partial<TimelineQueryOptions>): stri
 
 export function buildNoteHref(noteId: string): string {
   return `/notes/${encodeURIComponent(noteId)}`;
-}
-
-export function buildEdgeHref(edgeId: string): string {
-  return `/edges/${encodeURIComponent(edgeId)}`;
 }
 
 export function buildConceptHref(conceptId: string): string {

@@ -1,13 +1,10 @@
 export type OccurredPrecision = "exact" | "day" | "month" | "year";
 export type EdgeOrigin = "ai_suggested" | "manual";
 export type EdgeStatus = "suggested" | "accepted" | "rejected";
-export type GraphViewMode = "notes" | "chunks" | "hubs" | "shared";
-export type DiscoveryMode = "whole" | "whole_on_axes" | "chunk_to_chunk";
-export type GraphStatusFilter = "all" | "accepted" | "suggested";
+export type GraphViewMode = "hubs" | "shared";
 export type GraphFilterLogic = "or" | "and";
 
 export interface GraphFilterState {
-  status: GraphStatusFilter;
   dimensionIds: number[];
   conceptIds: string[];
   filterLogic: GraphFilterLogic;
@@ -39,7 +36,6 @@ export interface NoteItem {
   created_at: string;
   updated_at: string;
   has_embedding: boolean;
-  uses_legacy_discovery?: boolean;
   embedding_chunk_count: number;
 }
 
@@ -205,7 +201,6 @@ export interface GraphNode {
   impact: number | null;
   is_exception: boolean;
   has_embedding: boolean;
-  uses_legacy_discovery?: boolean;
   embedding_chunk_count: number;
   created_at: string;
 }
@@ -244,7 +239,7 @@ export interface GraphEdge {
   graph_target_id?: string | null;
   origin: EdgeOrigin;
   status: EdgeStatus;
-  discovery_mode: DiscoveryMode | null;
+  discovery_mode: string | null;
   axis_key: string | null;
   evidence: EdgeEvidence;
   similarity: number | null;
@@ -259,39 +254,7 @@ export interface GraphEdge {
   created_at: string;
 }
 
-export interface NoteDetailItem extends NoteItem {
-  edges: GraphEdge[];
-  chunks: NoteChunkItem[];
-}
-
-export interface EdgeDetailItem {
-  edge: GraphEdge;
-  source_node: GraphNode;
-  target_node: GraphNode;
-}
-
-export interface CreateEdgePayload {
-  source_id: string;
-  target_id: string;
-  source_chunk_id?: number | null;
-  target_chunk_id?: number | null;
-  dimension_id?: number | null;
-  concept_id?: string | null;
-  concept_name?: string | null;
-  note?: string | null;
-  intensity?: number | null;
-}
-
-export interface UpdateEdgePayload {
-  status?: EdgeStatus;
-  dimension_id?: number | null;
-  clear_dimension?: boolean;
-  concept_id?: string | null;
-  concept_name?: string | null;
-  clear_concept?: boolean;
-  note?: string | null;
-  intensity?: number | null;
-}
+export interface NoteDetailItem extends NoteItem {}
 
 export interface GraphMeta {
   total_nodes: number;
@@ -370,7 +333,7 @@ export interface ConceptMergePayload {
 
 export interface ConceptSplitPayload {
   source_concept_id: string;
-  edge_ids: string[];
+  note_ids: string[];
   target_concept_id?: string | null;
   new_name?: string | null;
   dimension_id?: number | null;
@@ -386,17 +349,20 @@ export interface ConceptEdgeNodeBrief {
   is_exception: boolean;
 }
 
-export interface ConceptEdgeDetailItem {
-  edge: GraphEdge;
-  source: ConceptEdgeNodeBrief;
-  target: ConceptEdgeNodeBrief;
+export interface ConceptNoteLinkItem {
+  note: ConceptEdgeNodeBrief;
+  bundle_id: number | null;
+  spans: LineSpan[];
+  origin: string;
+  needs_review: boolean;
+  excerpt: string | null;
 }
 
 export interface ConceptDetailItem {
   concept: ConceptItem;
   dimension_name: string | null;
   dimension_color: string | null;
-  edges: ConceptEdgeDetailItem[];
+  links: ConceptNoteLinkItem[];
   exception_nodes: ConceptEdgeNodeBrief[];
 }
 

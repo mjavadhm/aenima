@@ -19,7 +19,6 @@ import { buildGraphHref } from "../lib/router";
 import type {
   ConceptItem,
   DimensionItem,
-  DiscoveryMode,
   GraphEdge,
   GraphFilterState,
   GraphNode,
@@ -34,8 +33,6 @@ interface MindGraphProps {
   totalArchiveNodes: number;
   viewMode: GraphViewMode;
   onChangeViewMode: (mode: GraphViewMode) => void;
-  discoveryMode: DiscoveryMode;
-  onChangeDiscoveryMode: (mode: DiscoveryMode) => void;
   minSimilarity: number;
   onChangeMinSimilarity: (value: number) => void;
   filters: GraphFilterState;
@@ -50,11 +47,6 @@ interface MindGraphProps {
   onSelectNode: (id: string | null) => void;
   onSelectEdge: (id: string | null) => void;
 }
-
-const NOTES_DISCOVERY_MODES: Array<{ value: DiscoveryMode; label: string }> = [
-  { value: "whole_on_axes", label: "کل به محور" },
-  { value: "whole", label: "کل به کل" },
-];
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace("#", "");
@@ -82,8 +74,6 @@ export function MindGraph({
   totalArchiveNodes,
   viewMode,
   onChangeViewMode,
-  discoveryMode,
-  onChangeDiscoveryMode,
   minSimilarity,
   onChangeMinSimilarity,
   filters,
@@ -99,7 +89,7 @@ export function MindGraph({
   onSelectEdge,
 }: MindGraphProps) {
   const [controlsOpen, setControlsOpen] = useState(false);
-  const isConceptGraph = viewMode === "hubs" || viewMode === "shared";
+  const isConceptGraph = true;
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -129,35 +119,15 @@ export function MindGraph({
   const onSelectNodeRef = useRef(onSelectNode);
   const onSelectEdgeRef = useRef(onSelectEdge);
 
-  const visibleEdges = useMemo(
-    () =>
-      edges.filter((edge) =>
-        isConceptGraph
-          ? true
-          : viewMode === "chunks"
-          ? edge.discovery_mode === "chunk_to_chunk" && (edge.similarity ?? 0) >= minSimilarity
-          : edge.status === "accepted" ||
-            ((edge.discovery_mode ?? "whole") === discoveryMode &&
-              (edge.similarity ?? 0) >= minSimilarity)
-      ),
-    [edges, isConceptGraph, viewMode, discoveryMode, minSimilarity]
-  );
+  const visibleEdges = edges;
 
   const acceptedCount = useMemo(
     () => visibleEdges.filter((edge) => edge.status === "accepted").length,
     [visibleEdges]
   );
-  const suggestedCount = visibleEdges.length - acceptedCount;
-  const activeLensCount = countActiveLenses(filters, viewMode);
+  const activeLensCount = countActiveLenses(filters);
   const hasActiveLenses = activeLensCount > 0 || Boolean(filters.focusNodeId);
-  const activeModeLabel =
-    viewMode === "shared"
-      ? "پیوند مستقیم"
-      : viewMode === "hubs"
-      ? "هاب حس‌ها"
-      : viewMode === "chunks"
-      ? "چانک به چانک"
-      : NOTES_DISCOVERY_MODES.find((item) => item.value === discoveryMode)?.label ?? "کل به محور";
+  const activeModeLabel = viewMode === "shared" ? "پیوند مستقیم" : "هاب حس‌ها";
 
   const fitToStage = useCallback((simNodes: SimNode[]) => {
     const { width, height, topPad, bottomPad, verticalStretch } = sizeRef.current;
@@ -888,21 +858,19 @@ export function MindGraph({
     drawGraph();
   }
 
-  const notesDiscoveryMode = discoveryMode === "whole" ? "whole" : "whole_on_axes";
-
   return (
-    <section className={`graph-stage${isConceptGraph ? " hub-graph-stage" : ""}`} aria-label="بوم گراف ذهن">
+    <section className="graph-stage hub-graph-stage" aria-label="بوم گراف ذهن">
       <div ref={topControlsRef} className="graph-floating-top">
         <div className="graph-top-row">
           <AppLink
-            to={buildGraphHref({ viewMode, notesDiscoveryMode })}
+            to={buildGraphHref({ viewMode })}
             className="graph-brand-minimal graph-brand-link"
           >
             <span className="graph-brand-name">Ænima</span>
             {totalArchiveNodes > 0 && (
               <span className="graph-brand-meta">
-                {toPersianDigits(nodes.length)} {viewMode === "chunks" ? "تکه" : viewMode === "hubs" ? "گره" : "نوشته"} ·{" "}
-                {toPersianDigits(acceptedCount + suggestedCount)} خط
+                {toPersianDigits(nodes.length)} {viewMode === "shared" ? "نوشته" : "گره"} ·{" "}
+                {toPersianDigits(acceptedCount)} پیوند
               </span>
             )}
           </AppLink>
@@ -922,19 +890,6 @@ export function MindGraph({
             >
               پیوند مستقیم
             </AppLink>
-            <select
-              aria-label="نماهای قدیمی"
-              className={`view-switch-btn graph-archive-view${isConceptGraph ? "" : " is-active"}`}
-              value={isConceptGraph ? "" : viewMode}
-              onChange={(event) => {
-                const next = event.target.value;
-                if (next === "notes" || next === "chunks") onChangeViewMode(next);
-              }}
-            >
-              <option value="" disabled>قدیمی</option>
-              <option value="notes">گراف قدیمی</option>
-              <option value="chunks">تکه‌های قدیمی</option>
-            </select>
           </div>
         </div>
 
@@ -1006,7 +961,6 @@ export function MindGraph({
                 onClick={() =>
                   onChangeFilters({
                     ...filters,
-                    status: "all",
                     dimensionIds: [],
                     conceptIds: [],
                     fromOccurred: null,
@@ -1025,9 +979,7 @@ export function MindGraph({
             <>
               <p className="graph-empty-title">بوم آمادهٔ اولین گره است</p>
               <p className="graph-empty-copy">
-                {isConceptGraph
-                  ? "یک نوشته ثبت کن، خط‌های مربوط رو بسته کن و بسته رو به یک حس وصل کن."
-                  : "این نما پیوندهای ذخیره‌شدهٔ گراف قدیمی رو نشون می‌ده."}
+                یک نوشته ثبت کن، خط‌های مربوط رو بسته کن و بسته رو به یک حس وصل کن.
               </p>
               <AppLink to="/write" className="primary-btn">
                 نوشتن اولین دل‌نوشته
@@ -1095,11 +1047,7 @@ export function MindGraph({
               <div>
                 <h3 className="controls-sheet-title">تنظیمات و لنزهای گراف</h3>
                 <p className="controls-sheet-meta">
-                  {isConceptGraph
-                    ? `${toPersianDigits(nodes.length)} ${viewMode === "shared" ? "نوشته" : "گره"} · ${toPersianDigits(acceptedCount)} اتصال تأییدشده`
-                    : viewMode === "chunks"
-                    ? `${toPersianDigits(nodes.length)} تکه · ${toPersianDigits(visibleEdges.length)} پیوند معنایی`
-                    : `${toPersianDigits(nodes.length)} نوشته · ${toPersianDigits(acceptedCount)} خط معنادار · ${toPersianDigits(suggestedCount)} خط خام`}
+                  {`${toPersianDigits(nodes.length)} ${viewMode === "shared" ? "نوشته" : "گره"} · ${toPersianDigits(acceptedCount)} اتصال تأییدشده`}
                 </p>
               </div>
               <div className="header-btn-group">
@@ -1115,35 +1063,10 @@ export function MindGraph({
             </div>
 
             <div className="controls-sheet-body">
-              {isConceptGraph ? null : viewMode === "notes" ? (
-                <div className="lens-group">
-                  <span className="lens-heading">نمایش پیوندهای قدیمی</span>
-                  <div className="mode-switch mode-switch-two" role="group" aria-label="نوع پیوندهای قدیمی">
-                    {NOTES_DISCOVERY_MODES.map((item) => (
-                      <button
-                        key={item.value}
-                        type="button"
-                        className={`mode-btn ${discoveryMode === item.value ? "is-active" : ""}`}
-                        onClick={() => onChangeDiscoveryMode(item.value)}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="lens-group">
-                  <span className="lens-heading">تکه‌های قدیمی</span>
-                  <p className="lens-muted-copy">
-                    هر تکه یک گره است و خط‌ها پیشنهادهای ذخیره‌شدهٔ چانک به چانک‌اند.
-                  </p>
-                </div>
-              )}
-
               <div className="lens-group">
                 <div className="lens-heading-row">
                   <label htmlFor="similarity-slider" className="lens-heading">
-                    {isConceptGraph ? "حساسیت پیشنهادها" : "حساسیت شباهت"}
+                    حساسیت پیشنهادها
                   </label>
                   <span className="slider-value-neon">
                     {toPersianDigits(Math.round(minSimilarity * 100))}٪
@@ -1154,7 +1077,7 @@ export function MindGraph({
                   <input
                     id="similarity-slider"
                     type="range"
-                    min={isConceptGraph ? 0.55 : 0.72}
+                    min={0.55}
                     max={0.92}
                     step={0.01}
                     value={minSimilarity}
@@ -1166,7 +1089,6 @@ export function MindGraph({
 
               <GraphLensBar
                 embedded
-                viewMode={viewMode}
                 filters={filters}
                 dimensions={dimensions}
                 concepts={concepts}

@@ -5,11 +5,12 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.db.base import get_db
-from app.db.models import Concept, Dimension, Edge, Node, NodeEmbedding
+from app.db.models import Concept, Dimension, Node, NoteBundle, NoteThreadLink
 from app.main import app
+from app.schemas import SearchMatchedChunkOut
 from app.services.embeddings import EmbeddingError
 from app.services.jalali import get_jalali_period, gregorian_to_jalali, jalali_to_gregorian
-from app.services.search_service import compute_semantic_scores, rank_search_results
+from app.services.search_service import rank_search_results
 from app.services.timeline_service import build_timeline
 
 
@@ -32,6 +33,7 @@ def _make_note(
         occurred_precision="exact",
         impact=4 if is_exception else 2,
         is_exception=is_exception,
+        content_revision=1,
         created_at=cre,
         updated_at=cre,
     )
@@ -67,31 +69,19 @@ def test_concept_rename_merge_split_delete_and_detail() -> None:
     n_exc = _make_note("روز خروج از الگو", title="استثنا", occurred_at=now, is_exception=True)
     n_reg = _make_note("روز عادی", title="عادی", occurred_at=now, is_exception=False)
 
-    e1 = Edge(
-        id=uuid4(),
-        source_id=n_exc.id,
-        target_id=n_reg.id,
-        origin="manual",
-        status="accepted",
-        dimension_id=1,
-        concept_id=c_src.id,
-        created_at=now,
-        updated_at=now,
+    b1 = NoteBundle(
+        id=10,
+        note_id=n_exc.id,
+        content_revision=1,
+        spans=[[0, 0]],
+        layer="core",
+        assembled_text="روز خروج از الگو",
     )
-    e2 = Edge(
-        id=uuid4(),
-        source_id=n_reg.id,
-        target_id=n_exc.id,
-        origin="manual",
-        status="accepted",
-        dimension_id=1,
-        concept_id=c_src.id,
-        created_at=now,
-        updated_at=now,
-    )
+    l1 = NoteThreadLink(note_id=n_exc.id, concept_id=c_src.id, bundle_id=10, origin="manual")
+    l2 = NoteThreadLink(note_id=n_reg.id, concept_id=c_src.id, spans=[[0, 0]], content_revision=1, origin="manual")
 
     mock_db = MagicMock()
-    mock_db.get.side_effect = lambda cls, ident: (
+    mock_db.get.side_effect = lambda cls, ident, **kwargs: (
         c_src
         if cls is Concept and ident == c_src.id
         else c_dst
@@ -109,16 +99,24 @@ def test_concept_rename_merge_split_delete_and_detail() -> None:
 
     mock_db.scalar.side_effect = _scalar_dispatch
 
+    def _execute_dispatch(stmt):
+        res = MagicMock()
+        sql = str(stmt)
+        if "note_thread_links" in sql:
+            if "nodes.id" in sql:
+                res.all.return_value = [(l1, n_exc, b1), (l2, n_reg, None)]
+            else:
+                res.all.return_value = [(l1, 1, 1), (l2, 1, None)]
+        else:
+            res.all.return_value = []
+        return res
+
+    mock_db.execute.side_effect = _execute_dispatch
+
     def _scalars_dispatch(stmt):
         res = MagicMock()
         sql = str(stmt)
-        if "FROM edges" in sql:
-            res.all.return_value = [e1, e2]
-        elif "FROM nodes" in sql:
-            res.all.return_value = [n_exc, n_reg]
-        elif "FROM dimensions" in sql:
-            res.all.return_value = [dim]
-        elif "FROM concepts" in sql:
+        if "FROM concepts" in sql:
             res.all.return_value = [c_src, c_dst]
         else:
             res.all.return_value = []
@@ -140,26 +138,28 @@ def test_concept_rename_merge_split_delete_and_detail() -> None:
     try:
         client = TestClient(app)
 
-        # Detail endpoint returns connected edges AND exception_nodes
+        # Detail endpoint returns note links AND exception_nodes
         detail_resp = client.get(f"/api/concepts/{c_src.id}")
         assert detail_resp.status_code == 200
         detail_body = detail_resp.json()
-        assert len(detail_body["edges"]) == 2
+        assert len(detail_body["links"]) == 2
+        assert detail_body["links"][0]["spans"] == [[0, 0]]
         assert len(detail_body["exception_nodes"]) == 1
         assert detail_body["exception_nodes"][0]["id"] == str(n_exc.id)
 
-        # Split e1, e2 into a brand new concept
+        # Split selected notes into a brand new concept
         split_resp = client.post(
             "/api/concepts/split",
             json={
                 "source_concept_id": str(c_src.id),
-                "edge_ids": [str(e1.id), str(e2.id)],
+                "note_ids": [str(n_exc.id), str(n_reg.id)],
                 "new_name": "الگوی جدید",
             },
         )
         assert split_resp.status_code == 200
         assert split_resp.json()["moved_edges"] == 2
-        assert e1.concept_id == c_new_id
+        assert l1.concept_id == c_new_id
+        assert l2.concept_id == c_new_id
 
         # Rename source concept
         patch_resp = client.patch(
@@ -176,7 +176,7 @@ def test_concept_rename_merge_split_delete_and_detail() -> None:
         )
         assert bad_merge.status_code == 400
 
-        # Valid merge moves remaining edges and deletes source
+        # Valid merge moves links and deletes source
         merge_resp = client.post(
             "/api/concepts/merge",
             json={"source_concept_id": str(c_src.id), "target_concept_id": str(c_dst.id)},
@@ -192,53 +192,53 @@ def test_concept_rename_merge_split_delete_and_detail() -> None:
         app.dependency_overrides.clear()
 
 
+def test_dimension_counts_use_thread_links() -> None:
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    dim = Dimension(id=1, name="حسی", color="#EC4899", sort_order=1, created_at=now)
+    mock_db = MagicMock()
+    mock_db.scalars.return_value.all.return_value = [dim]
+    mock_db.execute.return_value.all.return_value = [(1, 4)]
+
+    app.dependency_overrides[get_db] = lambda: mock_db
+    try:
+        resp = TestClient(app).get("/api/dimensions")
+        assert resp.status_code == 200
+        assert resp.json()[0]["edge_count"] == 4
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_search_ranking_and_api_hybrid_fallback(monkeypatch) -> None:
     now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
     n1 = _make_note("دیشب موقع برگشت زیر باران حس غریبی داشتم", title="باران پاییزی", occurred_at=now)
     n2 = _make_note("جلسه امروز خیلی شلوغ و سنگین بود", title="جلسه", occurred_at=now)
 
-    emb1 = NodeEmbedding(
-        id=1,
-        node_id=n1.id,
-        model="gemini-embedding-2",
-        kind="llm_chunk",
-        chunk_index=0,
-        start_line=0,
-        end_line=0,
-        chunk_text="زیر باران حس غریبی داشتم",
-        dimensions=3,
-        vector=[0.98, 0.19, 0.0],
-        created_at=now,
-    )
-    emb2 = NodeEmbedding(
-        id=2,
-        node_id=n2.id,
-        model="gemini-embedding-2",
-        kind="whole",
-        chunk_index=0,
-        chunk_text=None,
-        dimensions=3,
-        vector=[0.0, 0.0, 1.0],
-        created_at=now,
-    )
-
-    sem_scores, matched_chunks = compute_semantic_scores([1.0, 0.0, 0.0], [emb1, emb2], {n1.id, n2.id})
     ranked = rank_search_results(
         [n1, n2],
-        {n1.id: (1, 1), n2.id: (1, 0)},
+        {n1.id: (0, 1), n2.id: (0, 0)},
         "باران",
         "hybrid",
         concept_names_by_node={n1.id: ["دلتنگی"]},
         dimension_names_by_node={n1.id: ["حسی"]},
         edge_notes_by_node={},
-        semantic_scores=sem_scores,
-        matched_chunks=matched_chunks,
+        semantic_scores={n1.id: 0.91},
+        matched_chunks={
+            n1.id: SearchMatchedChunkOut(
+                chunk_id=10,
+                chunk_index=0,
+                start_line=0,
+                end_line=0,
+                spans=[[0, 0]],
+                text="زیر باران حس غریبی داشتم",
+                similarity=0.91,
+            )
+        },
     )
     assert len(ranked) == 1
     assert ranked[0].node.id == str(n1.id)
     assert ranked[0].match_type == "both"
     assert ranked[0].matched_chunk is not None
-    assert ranked[0].matched_chunk.chunk_id == 1
+    assert ranked[0].matched_chunk.spans == [(0, 0)]
 
     # API test: hybrid safely degrades to lexical when Gemini key/client errors
     class FailingClient:
@@ -252,9 +252,7 @@ def test_search_ranking_and_api_hybrid_fallback(monkeypatch) -> None:
 
     mock_db = MagicMock()
     mock_db.scalars.side_effect = lambda stmt: MagicMock(
-        all=lambda: [n1, n2]
-        if "FROM nodes" in str(stmt)
-        else []
+        all=lambda: [n1, n2] if "FROM nodes" in str(stmt) else []
     )
     mock_db.execute.return_value.all.return_value = []
 
@@ -275,7 +273,6 @@ def test_search_ranking_and_api_hybrid_fallback(monkeypatch) -> None:
 
 
 def test_timeline_groups_strictly_by_occurred_at_and_tracks_exceptions() -> None:
-    # Old memory created TODAY (created_at=Dec 2026) MUST appear in its occurred_at year (1402 / 2023)!
     created_today = datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc)
     old_occ = datetime(2023, 5, 10, 12, 0, tzinfo=timezone.utc)  # Ordibehesht 1402
     recent_occ = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)  # Azar 1405
@@ -286,31 +283,11 @@ def test_timeline_groups_strictly_by_occurred_at_and_tracks_exceptions() -> None
     dim = Dimension(id=1, name="حسی", color="#EC4899", sort_order=1, created_at=created_today)
     concept = Concept(id=uuid4(), name="تغییر مسیر", dimension_id=1, created_at=created_today, updated_at=created_today)
 
-    accepted_edge = Edge(
-        id=uuid4(),
-        source_id=n_old.id,
-        target_id=n_recent.id,
-        origin="manual",
-        status="accepted",
-        dimension_id=1,
-        concept_id=concept.id,
-        created_at=created_today,
-        updated_at=created_today,
-    )
-    suggested_edge = Edge(
-        id=uuid4(),
-        source_id=n_old.id,
-        target_id=n_recent.id,
-        origin="ai_suggested",
-        status="suggested",
-        similarity=0.82,
-        created_at=created_today,
-        updated_at=created_today,
-    )
+    l_recent = NoteThreadLink(note_id=n_recent.id, concept_id=concept.id, origin="manual")
 
     tl = build_timeline(
         [n_old, n_recent],
-        [accepted_edge, suggested_edge],
+        [l_recent],
         {1: dim},
         {concept.id: concept},
         granularity="month",
@@ -318,9 +295,8 @@ def test_timeline_groups_strictly_by_occurred_at_and_tracks_exceptions() -> None
 
     assert tl.summary.total_notes == 2
     assert tl.summary.exception_notes == 1
-    assert tl.summary.accepted_edges == 1  # suggested edge excluded!
+    assert tl.summary.accepted_edges == 1
     assert [b.period_key for b in tl.buckets] == ["1402-02", "1405-09"]
-    # Edge anchored at max(occurred_at) -> 1405-09
     assert tl.buckets[0].accepted_edge_count == 0
     assert tl.buckets[1].accepted_edge_count == 1
     assert tl.buckets[1].exception_count == 1

@@ -12,7 +12,13 @@ interface Props {
 }
 
 function readQueue(text: string): ImportNote[] {
-  const parsed = JSON.parse(text.replace(/^\uFEFF/, "")) as { notes?: unknown } | null;
+  const cleaned = text
+    .replace(/^\uFEFF/, "")
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const parsed = JSON.parse(cleaned) as { notes?: unknown } | null;
   if (!parsed || !Array.isArray(parsed.notes) || parsed.notes.length === 0) {
     throw new Error("JSON باید آرایهٔ «notes» با حداقل یک نوشته داشته باشد.");
   }

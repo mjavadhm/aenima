@@ -2,57 +2,34 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.db.base import get_db
-from app.db.models import Edge, Node, NodeEmbedding
-from app.schemas import NoteChunkOut, NoteCreate, NoteDetailOut, NoteOut, NoteUpdate
-from app.services.edge_presenter import serialize_edges
+from app.db.models import Node, NoteBundle
+from app.schemas import NoteCreate, NoteDetailOut, NoteOut, NoteUpdate
 
 router = APIRouter(prefix="/api/notes", tags=["notes"])
 
 
-def get_embedding_kind_counts(db: Session, model: str) -> dict[UUID, tuple[int, int]]:
-    """Return mapping of node_id -> (whole_count, llm_chunk_count) for the active model."""
+def get_note_bundle_counts(db: Session) -> dict[UUID, tuple[int, int]]:
+    """Return mapping of note_id -> (0, bundle_count) for the hub architecture."""
     rows = db.execute(
-        select(NodeEmbedding.node_id, NodeEmbedding.kind, func.count(NodeEmbedding.id))
-        .where(NodeEmbedding.model == model)
-        .group_by(NodeEmbedding.node_id, NodeEmbedding.kind)
+        select(NoteBundle.note_id, func.count(NoteBundle.id)).group_by(NoteBundle.note_id)
     ).all()
-    counts: dict[UUID, list[int]] = {}
-    for node_id, kind, count in rows:
-        pair = counts.setdefault(node_id, [0, 0])
-        if kind == "whole":
-            pair[0] = int(count)
-        elif kind == "llm_chunk":
-            pair[1] = int(count)
-    return {node_id: (pair[0], pair[1]) for node_id, pair in counts.items()}
+    return {note_id: (0, int(count)) for note_id, count in rows}
 
 
-def get_node_kind_counts(db: Session, node_id: UUID, model: str) -> tuple[int, int]:
-    """Return (whole_count, llm_chunk_count) for a single node on the active model."""
-    rows = db.execute(
-        select(NodeEmbedding.kind, func.count(NodeEmbedding.id))
-        .where(NodeEmbedding.node_id == node_id, NodeEmbedding.model == model)
-        .group_by(NodeEmbedding.kind)
-    ).all()
-    whole_count = 0
-    llm_count = 0
-    for kind, count in rows:
-        if kind == "whole":
-            whole_count = int(count)
-        elif kind == "llm_chunk":
-            llm_count = int(count)
-    return whole_count, llm_count
-
-
-_get_node_kind_counts = get_node_kind_counts
+def get_single_note_bundle_count(db: Session, note_id: UUID) -> tuple[int, int]:
+    """Return (0, bundle_count) for one note."""
+    cnt = db.scalar(
+        select(func.count(NoteBundle.id)).where(NoteBundle.note_id == note_id)
+    )
+    return 0, int(cnt or 0)
 
 
 def _to_note_out(node: Node, counts: tuple[int, int]) -> NoteOut:
-    whole_count, llm_count = counts
+    _, bundle_count = counts
     return NoteOut(
         id=node.id,
         type=node.type,
@@ -64,8 +41,8 @@ def _to_note_out(node: Node, counts: tuple[int, int]) -> NoteOut:
         is_exception=node.is_exception,
         created_at=node.created_at,
         updated_at=node.updated_at,
-        has_embedding=whole_count > 0 and llm_count > 0,
-        embedding_chunk_count=llm_count,
+        has_embedding=bundle_count > 0,
+        embedding_chunk_count=bundle_count,
     )
 
 
@@ -99,60 +76,26 @@ def list_notes(
     db: Session = Depends(get_db),
 ) -> list[NoteOut]:
     """List notes ordered by occurred_at descending."""
-    settings = get_settings()
     stmt = select(Node).where(Node.type == "note")
     if is_exception is not None:
         stmt = stmt.where(Node.is_exception.is_(is_exception))
     stmt = stmt.order_by(Node.occurred_at.desc(), Node.created_at.desc()).limit(limit).offset(offset)
 
     nodes = db.scalars(stmt).all()
-    kind_counts = get_embedding_kind_counts(db, settings.gemini_embedding_model)
-    return [_to_note_out(node, kind_counts.get(node.id, (0, 0))) for node in nodes]
+    bundle_counts = get_note_bundle_counts(db)
+    return [_to_note_out(node, bundle_counts.get(node.id, (0, 0))) for node in nodes]
 
 
 @router.get("/{note_id}", response_model=NoteDetailOut)
 def get_note(note_id: UUID, db: Session = Depends(get_db)) -> NoteDetailOut:
-    """Return full note text, active edges, and LLM-extracted chunks."""
-    settings = get_settings()
+    """Return full note metadata."""
     node = db.get(Node, note_id)
-    if node is None:
+    if node is None or node.type != "note":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found.")
 
-    counts = _get_node_kind_counts(db, node.id, settings.gemini_embedding_model)
-    edges = db.scalars(
-        select(Edge)
-        .where(
-            Edge.status != "rejected",
-            or_(Edge.source_id == node.id, Edge.target_id == node.id),
-        )
-        .order_by(Edge.similarity.desc().nullslast(), Edge.created_at.desc())
-    ).all()
-
-    chunk_rows = db.scalars(
-        select(NodeEmbedding)
-        .where(
-            NodeEmbedding.node_id == node.id,
-            NodeEmbedding.model == settings.gemini_embedding_model,
-            NodeEmbedding.kind == "llm_chunk",
-        )
-        .order_by(NodeEmbedding.chunk_index.asc())
-    ).all()
-
+    counts = get_single_note_bundle_count(db, node.id)
     base_note = _to_note_out(node, counts)
-    return NoteDetailOut(
-        **base_note.model_dump(),
-        edges=serialize_edges(db, list(edges)),
-        chunks=[
-            NoteChunkOut(
-                id=row.id,
-                chunk_index=row.chunk_index,
-                start_line=row.start_line,
-                end_line=row.end_line,
-                text=row.chunk_text or "",
-            )
-            for row in chunk_rows
-        ],
-    )
+    return NoteDetailOut(**base_note.model_dump())
 
 
 @router.patch("/{note_id}", response_model=NoteOut)
@@ -161,10 +104,9 @@ def update_note(
     payload: NoteUpdate,
     db: Session = Depends(get_db),
 ) -> NoteOut:
-    """Edit a note while retaining historical edges and revisioned evidence."""
-    settings = get_settings()
+    """Edit note metadata or content (DB triggers handle content_revision bumps)."""
     node = db.get(Node, note_id)
-    if node is None:
+    if node is None or node.type != "note":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found.")
 
     fields = payload.model_fields_set
@@ -185,13 +127,13 @@ def update_note(
     db.commit()
     db.refresh(node)
 
-    counts = _get_node_kind_counts(db, node.id, settings.gemini_embedding_model)
+    counts = get_single_note_bundle_count(db, node.id)
     return _to_note_out(node, counts=counts)
 
 
 @router.delete("/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_note(note_id: UUID, db: Session = Depends(get_db)) -> Response:
-    """Delete a note and cascade-remove its embeddings and connected edges."""
+    """Delete a note and cascade-remove its bundles and concept links."""
     node = db.get(Node, note_id)
     if node is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found.")

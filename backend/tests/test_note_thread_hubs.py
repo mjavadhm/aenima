@@ -380,13 +380,13 @@ def test_json_import_commits_notes_in_order_without_legacy_chunking(database, cl
     assert len(client.get(f"/api/notes/{first_id}/bundles").json()["bundles"]) == 1
 
     note = client.get(f"/api/notes/{first_id}").json()
-    assert note["uses_legacy_discovery"] is False
+    assert note["has_embedding"] is True
+    assert note["embedding_chunk_count"] == 1
     assert note["occurred_precision"] == "day"
     with Session(database) as session:
         assert session.get(NoteThreadLink, (UUID(first_id), UUID(concept_id))).origin == "json_import"
     assert client.get("/api/health").json()["counts"]["missing_embeddings"] == 0
     assert client.get("/api/graph").json()["meta"]["missing_embeddings"] == 0
-    assert client.post("/api/system/sync-embeddings").json()["processed"] == 0
     assert client.patch(f"/api/notes/{first_id}", json={"content": "خط تازه"}).status_code == 200
 
 
@@ -468,6 +468,21 @@ def test_hub_discovery_ranks_best_core_bundles_and_hides_echoes(database, client
     assert edge["evidence"]["needs_review"]
     assert edge["evidence"]["spans"] == []
     assert client.get(f"/api/hubs/{concept_id}/suggestions?min_similarity=0.7").json() == []
+
+    # Unified taxonomy & timeline reflect NoteThreadLink connections cleanly
+    concept_detail = client.get(f"/api/concepts/{concept_id}").json()
+    assert len(concept_detail["links"]) == 1
+    assert concept_detail["links"][0]["needs_review"] is True
+    tl = client.get("/api/dashboard/timeline").json()
+    assert tl["summary"]["accepted_edges"] == 1
+    assert len(tl["top_concepts"]) == 1
+    split = client.post(
+        "/api/concepts/split",
+        json={"source_concept_id": str(concept_id), "note_ids": [str(source_id)], "new_name": "حس تفکیک‌شده"},
+    )
+    assert split.status_code == 200, split.text
+    assert split.json()["moved_edges"] == 1
+    assert client.get(f"/api/concepts/{concept_id}").json()["links"] == []
 
 
 def test_automatic_proposals_are_only_editable_drafts_until_confirmed(database, client, monkeypatch):

@@ -1,45 +1,41 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
-from app.db.models import Concept, Dimension, Edge, Node
+from app.db.models import Concept, Dimension, Node, NoteBundle, NoteThreadLink
 from app.schemas import (
     ConceptCreate,
     ConceptDetailOut,
-    ConceptEdgeDetailOut,
     ConceptEdgeNodeBrief,
     ConceptMergeOut,
     ConceptMergeRequest,
+    ConceptNoteLinkOut,
     ConceptOut,
     ConceptSplitOut,
     ConceptSplitRequest,
     ConceptUpdate,
-    PrecisionType,
 )
-from app.services.edge_presenter import build_text_label, resolve_dimension_id, serialize_edges
-from app.services.thread_links import merge_thread_links
+from app.services.note_presenter import build_text_label, resolve_dimension_id
+from app.services.thread_links import merge_thread_links, refresh_centroid
 
 router = APIRouter(prefix="/api/concepts", tags=["concepts"])
 
 
-def _get_concept_edge_counts(db: Session) -> dict[UUID, int]:
+def _get_concept_link_counts(db: Session) -> dict[UUID, int]:
     rows = db.execute(
-        select(Edge.concept_id, func.count(Edge.id))
-        .where(Edge.status == "accepted", Edge.concept_id.is_not(None))
-        .group_by(Edge.concept_id)
+        select(NoteThreadLink.concept_id, func.count(NoteThreadLink.note_id)).group_by(
+            NoteThreadLink.concept_id
+        )
     ).all()
     return {concept_id: int(count) for concept_id, count in rows if concept_id is not None}
 
 
-def _get_single_concept_edge_count(db: Session, concept_id: UUID) -> int:
+def _get_single_concept_link_count(db: Session, concept_id: UUID) -> int:
     cnt = db.scalar(
-        select(func.count(Edge.id)).where(
-            Edge.status == "accepted",
-            Edge.concept_id == concept_id,
-        )
+        select(func.count(NoteThreadLink.note_id)).where(NoteThreadLink.concept_id == concept_id)
     )
     return int(cnt or 0)
 
@@ -71,7 +67,7 @@ def _to_node_brief(node: Node) -> ConceptEdgeNodeBrief:
 def list_concepts(db: Session = Depends(get_db)) -> list[ConceptOut]:
     """List personal concepts ordered alphabetically."""
     concepts = db.scalars(select(Concept).order_by(Concept.name.asc())).all()
-    counts = _get_concept_edge_counts(db)
+    counts = _get_concept_link_counts(db)
     return [_to_concept_out(concept, counts.get(concept.id, 0)) for concept in concepts]
 
 
@@ -99,59 +95,52 @@ def create_concept(payload: ConceptCreate, db: Session = Depends(get_db)) -> Con
 
 @router.get("/{concept_id}", response_model=ConceptDetailOut)
 def get_concept_detail(concept_id: UUID, db: Session = Depends(get_db)) -> ConceptDetailOut:
-    """Return concept metadata, connected accepted edges, and related exception nodes."""
+    """Return concept metadata, attached note links with bundle spans, and exception notes."""
     concept = db.get(Concept, concept_id)
     if concept is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Concept not found.")
 
     dim = db.get(Dimension, concept.dimension_id) if concept.dimension_id is not None else None
-    concept_edges = db.scalars(
-        select(Edge)
-        .where(Edge.concept_id == concept.id, Edge.status == "accepted")
-        .order_by(Edge.created_at.desc())
+    rows = db.execute(
+        select(NoteThreadLink, Node, NoteBundle)
+        .join(Node, Node.id == NoteThreadLink.note_id)
+        .outerjoin(
+            NoteBundle,
+            and_(
+                NoteBundle.note_id == NoteThreadLink.note_id,
+                NoteBundle.id == NoteThreadLink.bundle_id,
+            ),
+        )
+        .where(NoteThreadLink.concept_id == concept.id, Node.type == "note")
+        .order_by(Node.occurred_at.desc(), Node.created_at.desc())
     ).all()
 
-    node_ids: set[UUID] = set()
-    for edge in concept_edges:
-        node_ids.add(edge.source_id)
-        node_ids.add(edge.target_id)
-
-    nodes_by_id: dict[UUID, Node] = {}
-    if node_ids:
-        node_rows = db.scalars(select(Node).where(Node.id.in_(node_ids))).all()
-        nodes_by_id = {n.id: n for n in node_rows}
-
-    serialized_edges = serialize_edges(db, list(concept_edges))
-    edge_details: list[ConceptEdgeDetailOut] = []
-    exception_map: dict[UUID, Node] = {}
-
-    for edge_out in serialized_edges:
-        src = nodes_by_id.get(edge_out.source_id)
-        dst = nodes_by_id.get(edge_out.target_id)
-        if src is None or dst is None:
-            continue
-        edge_details.append(
-            ConceptEdgeDetailOut(
-                edge=edge_out,
-                source=_to_node_brief(src),
-                target=_to_node_brief(dst),
+    links: list[ConceptNoteLinkOut] = []
+    exception_nodes: list[ConceptEdgeNodeBrief] = []
+    for link, node, bundle in rows:
+        revision = bundle.content_revision if bundle else link.content_revision
+        needs_review = revision is not None and revision != node.content_revision
+        spans = [] if needs_review else ((bundle.spans if bundle else link.spans) or [])
+        excerpt = bundle.assembled_text if bundle and not needs_review else None
+        brief = _to_node_brief(node)
+        links.append(
+            ConceptNoteLinkOut(
+                note=brief,
+                bundle_id=link.bundle_id,
+                spans=spans,
+                origin=link.origin,
+                needs_review=needs_review,
+                excerpt=excerpt,
             )
         )
-        if src.is_exception:
-            exception_map[src.id] = src
-        if dst.is_exception:
-            exception_map[dst.id] = dst
-
-    exception_nodes = [
-        _to_node_brief(node)
-        for node in sorted(exception_map.values(), key=lambda n: n.occurred_at, reverse=True)
-    ]
+        if node.is_exception:
+            exception_nodes.append(brief)
 
     return ConceptDetailOut(
-        concept=_to_concept_out(concept, len(edge_details)),
+        concept=_to_concept_out(concept, len(links)),
         dimension_name=dim.name if dim else None,
         dimension_color=dim.color if dim else None,
-        edges=edge_details,
+        links=links,
         exception_nodes=exception_nodes,
     )
 
@@ -189,17 +178,16 @@ def update_concept(
 
     db.commit()
     db.refresh(concept)
-    return _to_concept_out(concept, _get_single_concept_edge_count(db, concept.id))
+    return _to_concept_out(concept, _get_single_concept_link_count(db, concept.id))
 
 
 @router.delete("/{concept_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_concept(concept_id: UUID, db: Session = Depends(get_db)) -> Response:
-    """Delete a concept while leaving previously annotated edges intact with concept_id=NULL."""
+    """Delete a concept and cascade-remove its thread links."""
     concept = db.get(Concept, concept_id)
     if concept is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Concept not found.")
 
-    db.execute(update(Edge).where(Edge.concept_id == concept.id).values(concept_id=None))
     db.delete(concept)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -207,7 +195,7 @@ def delete_concept(concept_id: UUID, db: Session = Depends(get_db)) -> Response:
 
 @router.post("/merge", response_model=ConceptMergeOut)
 def merge_concepts(payload: ConceptMergeRequest, db: Session = Depends(get_db)) -> ConceptMergeOut:
-    """Move edges and note links to the target, then delete the source."""
+    """Move note links to the target concept, refresh its centroid, and delete the source."""
     if payload.source_concept_id == payload.target_concept_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -229,30 +217,23 @@ def merge_concepts(payload: ConceptMergeRequest, db: Session = Depends(get_db)) 
             detail="Source or target concept was not found.",
         )
 
-    edges_to_move = db.scalars(
-        select(Edge).where(Edge.concept_id == source.id)
-    ).all()
-    for edge in edges_to_move:
-        edge.concept_id = target.id
-
-    merge_thread_links(db, source.id, target.id)
-    if target.centroid_embedding is not None:
-        target.centroid_embedding = None
+    moved_count = merge_thread_links(db, source.id, target.id)
+    refresh_centroid(db, target)
 
     db.delete(source)
     db.commit()
     db.refresh(target)
     return ConceptMergeOut(
-        target=_to_concept_out(target, _get_single_concept_edge_count(db, target.id)),
-        moved_edges=len(edges_to_move),
+        target=_to_concept_out(target, _get_single_concept_link_count(db, target.id)),
+        moved_edges=moved_count,
         deleted_concept_id=payload.source_concept_id,
     )
 
 
 @router.post("/split", response_model=ConceptSplitOut)
 def split_concept(payload: ConceptSplitRequest, db: Session = Depends(get_db)) -> ConceptSplitOut:
-    """Move selected edges from source_concept_id to a new or existing concept atomically."""
-    source = db.get(Concept, payload.source_concept_id)
+    """Move selected note links from source_concept_id to a new or existing concept atomically."""
+    source = db.get(Concept, payload.source_concept_id, with_for_update=True)
     if source is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source concept not found.")
 
@@ -262,17 +243,7 @@ def split_concept(payload: ConceptSplitRequest, db: Session = Depends(get_db)) -
             detail="Provide either target_concept_id or new_name.",
         )
 
-    selected_edges = db.scalars(
-        select(Edge).where(
-            Edge.concept_id == source.id,
-            Edge.id.in_(payload.edge_ids),
-        )
-    ).all()
-    if not selected_edges:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="None of the selected edges belong to the source concept.",
-        )
+    selected_note_ids = list(dict.fromkeys(payload.note_ids))
 
     if payload.target_concept_id is not None:
         if payload.target_concept_id == source.id:
@@ -280,7 +251,7 @@ def split_concept(payload: ConceptSplitRequest, db: Session = Depends(get_db)) -
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Target concept must differ from source concept.",
             )
-        target = db.get(Concept, payload.target_concept_id)
+        target = db.get(Concept, payload.target_concept_id, with_for_update=True)
         if target is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -307,14 +278,27 @@ def split_concept(payload: ConceptSplitRequest, db: Session = Depends(get_db)) -
         db.add(target)
         db.flush()
 
-    for edge in selected_edges:
-        edge.concept_id = target.id
+    moved_count = merge_thread_links(
+        db,
+        source.id,
+        target.id,
+        note_ids=selected_note_ids,
+        delete_unmoved=True,
+    )
+    if moved_count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="None of the selected notes belong to the source concept.",
+        )
+
+    refresh_centroid(db, source)
+    refresh_centroid(db, target)
 
     db.commit()
     db.refresh(source)
     db.refresh(target)
     return ConceptSplitOut(
-        source=_to_concept_out(source, _get_single_concept_edge_count(db, source.id)),
-        target=_to_concept_out(target, _get_single_concept_edge_count(db, target.id)),
-        moved_edges=len(selected_edges),
+        source=_to_concept_out(source, _get_single_concept_link_count(db, source.id)),
+        target=_to_concept_out(target, _get_single_concept_link_count(db, target.id)),
+        moved_edges=moved_count,
     )

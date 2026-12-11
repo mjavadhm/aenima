@@ -10,13 +10,21 @@ import {
 import { formatJalali, toPersianDigits } from "../lib/jalali";
 import {
   buildConceptHref,
-  buildEdgeHref,
   buildGraphHref,
   buildNoteHref,
   navigateTo,
 } from "../lib/router";
-import type { ConceptDetailItem, ConceptItem, DimensionItem } from "../types";
+import type { ConceptDetailItem, ConceptItem, DimensionItem, LineSpan } from "../types";
 import { AppLink, NewTabIcon } from "./AppLink";
+
+function formatSpanBadge(spans: LineSpan[]): string {
+  if (!spans.length) return "بدون خط مشخص";
+  return spans
+    .map(([start, end]) =>
+      start === end ? `خط ${toPersianDigits(start + 1)}` : `خط ${toPersianDigits(start + 1)}–${toPersianDigits(end + 1)}`
+    )
+    .join("، ");
+}
 
 interface ConceptManagerPanelProps {
   concepts: ConceptItem[];
@@ -50,7 +58,7 @@ export function ConceptManagerPanel({
 
   const [mergeTargetId, setMergeTargetId] = useState("");
 
-  const [splitEdgeIds, setSplitEdgeIds] = useState<string[]>([]);
+  const [splitNoteIds, setSplitNoteIds] = useState<string[]>([]);
   const [splitDestination, setSplitDestination] = useState<"new" | "existing">("new");
   const [splitNewName, setSplitNewName] = useState("");
   const [splitTargetId, setSplitTargetId] = useState("");
@@ -79,7 +87,7 @@ export function ConceptManagerPanel({
     setActionMode("none");
     setError(null);
     setMergeTargetId("");
-    setSplitEdgeIds([]);
+    setSplitNoteIds([]);
     setSplitNewName("");
     setSplitTargetId("");
 
@@ -176,7 +184,7 @@ export function ConceptManagerPanel({
 
   const handleSplit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!detail || splitEdgeIds.length === 0 || busy) return;
+    if (!detail || splitNoteIds.length === 0 || busy) return;
     if (splitDestination === "new" && !splitNewName.trim()) return;
     if (splitDestination === "existing" && !splitTargetId) return;
 
@@ -185,12 +193,12 @@ export function ConceptManagerPanel({
     try {
       const res = await splitConcept({
         source_concept_id: detail.concept.id,
-        edge_ids: splitEdgeIds,
+        note_ids: splitNoteIds,
         target_concept_id: splitDestination === "existing" ? splitTargetId : null,
         new_name: splitDestination === "new" ? splitNewName.trim() : null,
       });
       setActionMode("none");
-      setSplitEdgeIds([]);
+      setSplitNoteIds([]);
       setSplitNewName("");
       setSplitTargetId("");
       await onRefresh();
@@ -202,9 +210,9 @@ export function ConceptManagerPanel({
     }
   };
 
-  const toggleSplitEdge = (edgeId: string) => {
-    setSplitEdgeIds((prev) =>
-      prev.includes(edgeId) ? prev.filter((id) => id !== edgeId) : [...prev, edgeId]
+  const toggleSplitNote = (noteId: string) => {
+    setSplitNoteIds((prev) =>
+      prev.includes(noteId) ? prev.filter((id) => id !== noteId) : [...prev, noteId]
     );
   };
 
@@ -278,7 +286,7 @@ export function ConceptManagerPanel({
               ادغام (Merge)
             </button>
           )}
-          {detail.edges.length > 0 && (
+          {detail.links.length > 0 && (
             <button
               type="button"
               className={`filter-pill ${actionMode === "split" ? "is-active" : ""}`}
@@ -384,7 +392,7 @@ export function ConceptManagerPanel({
         {actionMode === "split" && (
           <form className="concept-action-card" onSubmit={handleSplit}>
             <p className="lens-muted-copy">
-              پیوندهایی که می‌خواهی جدا شوند را از لیست زیر تیک بزن ({toPersianDigits(splitEdgeIds.length)}{" "}
+              نوشته‌هایی که می‌خواهی جدا شوند را از لیست زیر تیک بزن ({toPersianDigits(splitNoteIds.length)}{" "}
               مورد انتخاب‌شده):
             </p>
             <div className="segmented-row">
@@ -438,7 +446,7 @@ export function ConceptManagerPanel({
                 className="primary-btn"
                 disabled={
                   busy ||
-                  splitEdgeIds.length === 0 ||
+                  splitNoteIds.length === 0 ||
                   (splitDestination === "new" ? !splitNewName.trim() : !splitTargetId)
                 }
               >
@@ -514,47 +522,45 @@ export function ConceptManagerPanel({
 
         <div className="inspector-connections">
           <h4 className="connections-heading">
-            پیوندهای این مفهوم ({toPersianDigits(detail.edges.length)})
+            نوشته‌های متصل به این مفهوم ({toPersianDigits(detail.links.length)})
           </h4>
-          {detail.edges.length === 0 ? (
-            <p className="empty-copy">هنوز پیوندی به این مفهوم نسبت داده نشده است.</p>
+          {detail.links.length === 0 ? (
+            <p className="empty-copy">هنوز هیچ نوشته‌ای به این مفهوم وصل نشده است.</p>
           ) : (
             <ul className="connection-list">
-              {detail.edges.map(({ edge, source, target }) => {
-                const eHref = buildEdgeHref(edge.id);
+              {detail.links.map((link) => {
+                const nHref = buildNoteHref(link.note.id);
                 return (
-                  <li key={edge.id} className="concept-edge-row">
+                  <li key={link.note.id} className="concept-edge-row">
                     {actionMode === "split" && (
                       <label className="concept-split-check">
                         <input
                           type="checkbox"
-                          checked={splitEdgeIds.includes(edge.id)}
-                          onChange={() => toggleSplitEdge(edge.id)}
+                          checked={splitNoteIds.includes(link.note.id)}
+                          onChange={() => toggleSplitNote(link.note.id)}
                         />
                       </label>
                     )}
-                    <AppLink to={eHref} className="connection-btn">
+                    <AppLink to={nHref} className="connection-btn">
                       <span className="connection-main">
-                        {edge.dimension_color && (
+                        {detail.dimension_color && (
                           <span
                             className="dim-dot"
-                            style={{ backgroundColor: edge.dimension_color }}
+                            style={{ backgroundColor: detail.dimension_color }}
                           />
                         )}
-                        <span>
-                          {source.label} ↔ {target.label}
-                        </span>
+                        <span>{link.note.title || link.note.label}</span>
                       </span>
                       <span className="connection-score">
-                        {edge.dimension_name ?? "بدون بُعد"}
+                        {link.needs_review ? "نیاز به بازبینی" : formatSpanBadge(link.spans)}
                       </span>
                     </AppLink>
                     <a
-                      href={eHref}
+                      href={nHref}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="note-row-newtab"
-                      aria-label="باز کردن پیوند در تب جدید"
+                      aria-label="باز کردن نوشته در تب جدید"
                     >
                       <NewTabIcon />
                     </a>

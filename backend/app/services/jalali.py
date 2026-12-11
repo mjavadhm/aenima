@@ -44,6 +44,13 @@ def to_persian_digits(value: int | str) -> str:
     return str(value).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
 
 
+def as_utc(value: datetime) -> datetime:
+    """Normalize a naive or timezone-aware datetime to UTC."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def _div(a: int, b: int) -> int:
     # Match JS Math.trunc(a / b) so negative intermediate values stay identical to jalali.ts
     return int(a / b)
